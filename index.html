@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#2f6f6a">
+  <meta name="description" content="給大學生的簡單記帳本：快速記帳、月預算、統計與月報。">
+  <title>大學生記帳本</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app">
+    <!-- 導覽列：手機為底部導覽列，電腦為左側 sidebar（由 style.css 的 @media 切換） -->
+    <nav class="nav" aria-label="主要導覽">
+      <div class="nav-brand"><span aria-hidden="true">📒</span><span>大學生記帳本</span></div>
+      <button type="button" class="nav-item" data-nav="home"><span class="nav-icon" aria-hidden="true">🏠</span><span>首頁</span></button>
+      <button type="button" class="nav-item" data-nav="expense"><span class="nav-icon" aria-hidden="true">✏️</span><span>記帳</span></button>
+      <button type="button" class="nav-item" data-nav="stats"><span class="nav-icon" aria-hidden="true">📊</span><span>統計</span></button>
+      <button type="button" class="nav-item" data-nav="report"><span class="nav-icon" aria-hidden="true">🗓️</span><span>月報</span></button>
+      <button type="button" class="nav-item" data-nav="settings"><span class="nav-icon" aria-hidden="true">⚙️</span><span>設定</span></button>
+    </nav>
+
+    <div class="main">
+      <header class="topbar">
+        <h1 id="page-title">首頁</h1>
+        <span id="sync-status" class="sync-pill" role="status">本機模式</span>
+      </header>
+
+      <main class="content">
+        <!-- ===== 首頁 ===== -->
+        <section id="page-home" class="page" data-title="首頁" hidden>
+          <div class="grid grid-3">
+            <article class="card card-highlight" id="home-budget"></article>
+            <article class="card" id="home-today"></article>
+            <article class="card" id="home-quick"></article>
+            <article class="card" id="home-recent"></article>
+            <article class="card" id="home-categories"></article>
+            <article class="card" id="home-achievements"></article>
+          </div>
+        </section>
+
+        <!-- ===== 記帳 ===== -->
+        <section id="page-expense" class="page" data-title="記帳" hidden>
+          <div id="expense-banner" class="banner" role="status" hidden></div>
+          <form id="expense-form" class="expense-layout" novalidate>
+            <div class="card expense-amount-card">
+              <div id="expense-mode" class="expense-mode" hidden>
+                <span>✎ 編輯紀錄中</span>
+                <button type="button" id="expense-cancel-edit" class="btn btn-text">取消編輯</button>
+              </div>
+              <label for="amount-input" class="label">金額</label>
+              <div class="amount-display">
+                <span class="currency">NT$</span>
+                <input id="amount-input" data-field="amount" type="text" inputmode="decimal" autocomplete="off" placeholder="0" aria-describedby="amount-error">
+              </div>
+              <p id="amount-error" class="field-error" data-error-for="amount"></p>
+              <div id="keypad" class="keypad" aria-label="數字鍵盤">
+                <button type="button" data-key="1">1</button>
+                <button type="button" data-key="2">2</button>
+                <button type="button" data-key="3">3</button>
+                <button type="button" data-key="4">4</button>
+                <button type="button" data-key="5">5</button>
+                <button type="button" data-key="6">6</button>
+                <button type="button" data-key="7">7</button>
+                <button type="button" data-key="8">8</button>
+                <button type="button" data-key="9">9</button>
+                <button type="button" data-key=".">.</button>
+                <button type="button" data-key="0">0</button>
+                <button type="button" data-key="back" aria-label="刪除一位">⌫</button>
+              </div>
+            </div>
+
+            <div class="card expense-detail-card">
+              <div class="label" id="category-label">類別</div>
+              <div id="category-grid" class="category-grid" role="radiogroup" aria-labelledby="category-label"></div>
+              <p id="category-hint" class="hint"></p>
+              <p class="field-error" data-error-for="categoryId"></p>
+
+              <label for="item-input" class="label">品項</label>
+              <div id="item-chips" class="chips"></div>
+              <input id="item-input" data-field="itemName" class="input" type="text" placeholder="先選類別，或直接輸入品項（例如：手搖飲）" autocomplete="off">
+              <p class="field-error" data-error-for="itemName"></p>
+
+              <div class="form-row">
+                <div class="form-field">
+                  <label for="date-input" class="label">日期</label>
+                  <input id="date-input" data-field="date" class="input" type="date">
+                  <p class="field-error" data-error-for="date"></p>
+                </div>
+                <div class="form-field">
+                  <label for="note-input" class="label">備註（選填）</label>
+                  <input id="note-input" data-field="note" class="input" type="text" placeholder="最多 100 字" autocomplete="off">
+                  <p class="field-error" data-error-for="note"></p>
+                </div>
+              </div>
+
+              <button type="submit" id="expense-submit" class="btn btn-primary btn-lg btn-block">記一筆</button>
+            </div>
+          </form>
+        </section>
+
+        <!-- ===== 統計 ===== -->
+        <section id="page-stats" class="page" data-title="統計" hidden>
+          <div class="card filter-bar">
+            <div class="segmented" role="group" aria-label="統計期間">
+              <button type="button" class="seg-btn" data-period="week">本週</button>
+              <button type="button" class="seg-btn" data-period="month">本月</button>
+              <button type="button" class="seg-btn" data-period="custom">自訂</button>
+            </div>
+            <div id="stats-custom" class="custom-range" hidden>
+              <label>開始 <input type="date" id="stats-start" class="input"></label>
+              <label>結束 <input type="date" id="stats-end" class="input"></label>
+              <button type="button" id="stats-apply" class="btn btn-primary">套用</button>
+              <p class="field-error" data-error-for="range"></p>
+            </div>
+            <p id="stats-range-label" class="muted"></p>
+          </div>
+          <div class="grid grid-2">
+            <article class="card">
+              <h2>支出比例</h2>
+              <p id="stats-summary" class="muted"></p>
+              <div class="chart-box"><canvas id="stats-chart" aria-label="各類別支出比例圓餅圖" role="img"></canvas></div>
+              <p id="stats-chart-empty" class="empty" hidden>這段期間還沒有支出紀錄</p>
+            </article>
+            <article class="card">
+              <h2>品項排行榜 Top 5</h2>
+              <ol id="stats-top-items" class="rank-list"></ol>
+            </article>
+            <article class="card span-2">
+              <h2>類別統計 <small class="muted">點擊類別可展開明細</small></h2>
+              <div id="stats-categories"></div>
+            </article>
+          </div>
+        </section>
+
+        <!-- ===== 月報 ===== -->
+        <section id="page-report" class="page" data-title="月報" hidden>
+          <div class="card filter-bar">
+            <label for="report-month" class="label inline">選擇月份</label>
+            <select id="report-month" class="input input-auto"></select>
+            <button type="button" id="report-share" class="btn btn-primary">產生分享卡片</button>
+          </div>
+          <div id="report-content"></div>
+        </section>
+
+        <!-- ===== 設定 ===== -->
+        <section id="page-settings" class="page" data-title="設定" hidden>
+          <div class="grid grid-2">
+            <article class="card span-2" id="budget-card">
+              <h2>💵 月預算設定</h2>
+              <p id="budget-effective" class="muted"></p>
+              <div class="form-row">
+                <div class="form-field">
+                  <label for="budget-income" class="label">每月生活費總額（NT$）</label>
+                  <input id="budget-income" data-field="totalIncome" class="input" type="number" inputmode="decimal" min="0" step="1" placeholder="例如 20000">
+                  <p class="field-error" data-error-for="totalIncome"></p>
+                </div>
+                <div class="form-field">
+                  <label for="budget-savings" class="label">儲蓄目標（NT$）</label>
+                  <input id="budget-savings" data-field="savingsGoal" class="input" type="number" inputmode="decimal" min="0" step="1" placeholder="例如 3000">
+                  <p class="field-error" data-error-for="savingsGoal"></p>
+                </div>
+              </div>
+              <p class="spendable">可花費金額：<strong id="budget-spendable">NT$ 0</strong></p>
+              <div class="alloc-head">
+                <h3>類別分配比例</h3>
+                <span id="budget-total" class="alloc-total">合計 100%</span>
+              </div>
+              <div id="budget-alloc-list" class="alloc-list"></div>
+              <p class="field-error" data-error-for="allocations"></p>
+              <div class="btn-row">
+                <button type="button" id="budget-reset" class="btn">恢復預設比例</button>
+                <button type="button" id="budget-save" class="btn btn-primary">儲存預算</button>
+              </div>
+            </article>
+
+            <article class="card" id="pairing-card">
+              <h2>📱 用手機記帳</h2>
+              <p class="muted">在電腦上產生 QR Code，用手機掃描後即可共用同一份記帳資料。配對碼 5 分鐘內有效，且只能使用一次。</p>
+              <p id="pairing-status" class="hint"></p>
+              <div class="btn-row">
+                <button type="button" id="pairing-start" class="btn btn-primary">用手機記帳</button>
+                <button type="button" id="pairing-unpair" class="btn" hidden>解除配對</button>
+              </div>
+              <div id="pairing-panel" class="pairing-panel" hidden>
+                <div id="pairing-qr" class="qr-box" aria-label="配對 QR Code"></div>
+                <p>配對碼：<strong id="pairing-code" class="mono"></strong></p>
+                <p id="pairing-countdown" class="muted"></p>
+                <p id="pairing-message" class="notice" hidden></p>
+                <div class="btn-row">
+                  <button type="button" id="pairing-regen" class="btn btn-primary" hidden>重新產生</button>
+                  <button type="button" id="pairing-close" class="btn">關閉</button>
+                </div>
+              </div>
+            </article>
+
+            <article class="card" id="bank-card">
+              <h2>🏦 連結銀行帳戶</h2>
+              <p class="muted">未來可自動帶入銀行交易紀錄，省去手動輸入。目前尚未開放，可先使用 CSV 匯入對帳單。</p>
+              <button type="button" class="btn" data-nav="bank">連結銀行帳戶</button>
+            </article>
+
+            <article class="card span-2" id="csv-card">
+              <h2>📄 匯入對帳單（CSV）</h2>
+              <p class="muted">CSV 需包含「日期、金額、說明」三個欄位（可有標題列）。上傳後逐筆選擇類別再入帳。</p>
+              <div class="form-row form-row-inline">
+                <label class="label inline" for="csv-encoding">檔案編碼</label>
+                <select id="csv-encoding" class="input input-auto">
+                  <option value="utf-8">UTF-8（建議）</option>
+                  <option value="big5">Big5（舊版 Excel 匯出）</option>
+                </select>
+                <label class="btn file-btn">選擇 CSV 檔案<input type="file" id="csv-file" accept=".csv,text/csv" hidden></label>
+              </div>
+              <p class="field-error" data-error-for="csv"></p>
+              <div id="csv-preview"></div>
+            </article>
+
+            <article class="card" id="backup-card">
+              <h2>💾 備份與還原</h2>
+              <div class="btn-col">
+                <button type="button" id="backup-export" class="btn">匯出備份（JSON）</button>
+                <label class="btn file-btn">匯入備份（JSON）<input type="file" id="backup-file" accept=".json,application/json" hidden></label>
+                <button type="button" id="demo-load" class="btn">載入示範資料</button>
+              </div>
+              <p class="muted small">匯入備份與載入示範資料都會取代目前資料，執行前會再次確認。</p>
+            </article>
+
+            <article class="card" id="account-card"></article>
+          </div>
+        </section>
+
+        <!-- ===== 銀行連結（即將推出） ===== -->
+        <section id="page-bank" class="page" data-title="連結銀行帳戶" data-nav-parent="settings" hidden></section>
+      </main>
+    </div>
+  </div>
+
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+  <div id="loading-overlay" class="loading-overlay" hidden>
+    <div class="spinner" aria-hidden="true"></div>
+    <p id="loading-text">載入中…</p>
+  </div>
+  <div id="modal-root"></div>
+
+  <!-- 第三方函式庫（CDN） -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
+
+  <!-- 本專案程式（依相依順序引入，每個檔案職責單一） -->
+  <script src="js/firebase-config.js"></script>  <!-- Firebase 設定（佔位符） -->
+  <script src="js/utils.js"></script>            <!-- 日期 / 金額 / 字串工具 -->
+  <script src="js/categories.js"></script>       <!-- 18 個類別定義與預設比例 -->
+  <script src="js/validation.js"></script>       <!-- 輸入驗證規則 -->
+  <script src="js/ui.js"></script>               <!-- 提示、loading、對話框等共用 UI -->
+  <script src="js/charts.js"></script>           <!-- Chart.js 圓餅圖封裝 -->
+  <script src="js/storage.js"></script>          <!-- 資料層：localStorage + Firestore 同步 -->
+  <script src="js/auth.js"></script>             <!-- Firebase 初始化與匿名登入 -->
+  <script src="js/nav.js"></script>              <!-- 頁面切換 -->
+  <script src="js/budget.js"></script>           <!-- 月預算計算與設定表單 -->
+  <script src="js/expense.js"></script>          <!-- 快速記帳、編輯、刪除 -->
+  <script src="js/achievements.js"></script>     <!-- 連續天數、徽章 -->
+  <script src="js/home.js"></script>             <!-- 首頁摘要 -->
+  <script src="js/stats.js"></script>            <!-- 品項統計 -->
+  <script src="js/report.js"></script>           <!-- 月底報告與上月比較 -->
+  <script src="js/share.js"></script>            <!-- 分享卡片 -->
+  <script src="js/pairing.js"></script>          <!-- QR Code 手機配對 -->
+  <script src="js/bank.js"></script>             <!-- 銀行連結（即將推出頁） -->
+  <script src="js/csv-import.js"></script>       <!-- CSV 對帳單匯入 -->
+  <script src="js/backup.js"></script>           <!-- JSON 備份匯出 / 匯入 -->
+  <script src="js/demo-data.js"></script>        <!-- 示範資料產生 -->
+  <script src="js/settings.js"></script>         <!-- 設定頁組裝 -->
+  <script src="js/app.js"></script>              <!-- 程式進入點 -->
+</body>
+</html>

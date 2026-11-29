@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" fill="none" stroke="#3b4a5a" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+  <!-- 佔位圖示：出行，可直接以同名檔案替換 -->
+  <rect x="10" y="15" width="28" height="24" rx="3"/><path d="M18 15v-5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v5"/><path d="M18 15v24M30 15v24"/><path d="M15 39v3M33 39v3"/>
+</svg>

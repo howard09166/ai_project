@@ -1,0 +1,284 @@
+/**
+ * expense.js
+ * 職責：快速記帳頁 —— 金額鍵盤、類別 / 品項選擇、常用品項、送出驗證，
+ * 以及紀錄的編輯與刪除（首頁、統計頁的「✎ / 🗑」按鈕也由這裡處理）。
+ *
+ * 最快流程：輸入金額 → 點類別（自動帶入最常用品項）→ 記一筆。
+ */
+const Expense = (() => {
+  const $ = (id) => document.getElementById(id);
+  const MAX_FREQUENT = 6;
+  const MAX_CHIPS = 9;
+
+  let selectedCat = null;
+  let editingId = null;
+  let itemAuto = true; // 品項欄位是否為系統自動帶入（使用者手動輸入後為 false）
+  let itemOwner = null; // 目前品項是在哪個類別下選的（null = 尚未選類別時輸入）
+
+  /* ---------- 初始化 ---------- */
+  function init() {
+    renderCategoryGrid();
+    resetForm();
+
+    $('keypad').addEventListener('click', onKeypad);
+    $('amount-input').addEventListener('input', () => UI.setFieldError($('expense-form'), 'amount', ''));
+    $('category-grid').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-cat]');
+      if (btn) selectCategory(btn.dataset.cat);
+    });
+    $('item-chips').addEventListener('click', (e) => {
+      const chip = e.target.closest('[data-item]');
+      if (!chip) return;
+      $('item-input').value = chip.dataset.item;
+      itemAuto = false;
+      highlightChip();
+      UI.setFieldError($('expense-form'), 'itemName', '');
+    });
+    $('item-input').addEventListener('input', () => {
+      itemAuto = false;
+      itemOwner = selectedCat;
+      highlightChip();
+      UI.setFieldError($('expense-form'), 'itemName', '');
+    });
+    $('expense-form').addEventListener('submit', onSubmit);
+    $('expense-cancel-edit').addEventListener('click', () => {
+      resetForm();
+      UI.toast('已取消編輯');
+    });
+
+    // 全站的編輯 / 刪除按鈕
+    document.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-action="edit-expense"], [data-action="delete-expense"]');
+      if (!btn) return;
+      if (btn.dataset.action === 'edit-expense') edit(btn.dataset.id);
+      else remove(btn.dataset.id);
+    });
+  }
+
+  function render() {
+    $('date-input').max = Utils.today();
+    if (selectedCat) renderItemChips();
+  }
+
+  /* ---------- 金額鍵盤 ---------- */
+  function onKeypad(e) {
+    const btn = e.target.closest('[data-key]');
+    if (!btn) return;
+    const input = $('amount-input');
+    const key = btn.dataset.key;
+    let v = input.value.trim();
+    if (key === 'back') {
+      v = v.slice(0, -1);
+    } else if (key === '.') {
+      if (v.includes('.')) return;
+      v = (v || '0') + '.';
+    } else {
+      const [, dec] = v.split('.');
+      if (dec !== undefined && dec.length >= 2) return; // 最多兩位小數
+      if (v.replace('.', '').length >= 9) return;
+      v = v === '0' ? key : v + key;
+    }
+    input.value = v;
+    UI.setFieldError($('expense-form'), 'amount', '');
+  }
+
+  /* ---------- 類別與品項 ---------- */
+  function renderCategoryGrid() {
+    $('category-grid').innerHTML = Categories.all().map((c) => `
+      <button type="button" class="cat-btn" role="radio" aria-checked="false" data-cat="${c.id}" title="${Utils.escapeHtml(c.description)}">
+        <img src="${c.icon}" alt="" width="30" height="30">
+        <span>${c.name}</span>
+      </button>`).join('');
+  }
+
+  function frequentItems(categoryId) {
+    return Object.entries(Store.getItemFrequency(categoryId))
+      .sort((a, b) => b[1] - a[1])
+      .map(([name, count]) => ({ name, count }));
+  }
+
+  function selectCategory(categoryId, { autoItem = true } = {}) {
+    if (!Categories.isValid(categoryId)) return;
+    selectedCat = categoryId;
+    $('category-grid').querySelectorAll('[data-cat]').forEach((b) => {
+      b.setAttribute('aria-checked', String(b.dataset.cat === categoryId));
+    });
+    const c = Categories.get(categoryId);
+    $('category-hint').textContent = `${c.name}：${c.description}`;
+    UI.setFieldError($('expense-form'), 'categoryId', '');
+
+    // 品項是自動帶入的、空白的、或屬於「另一個類別」時，改帶新類別最常用的品項；
+    // 若是使用者在選類別前就先打好的品項，則保留。
+    const belongsToOther = itemOwner !== null && itemOwner !== categoryId;
+    if (autoItem && (itemAuto || belongsToOther || !$('item-input').value.trim())) {
+      const top = frequentItems(categoryId)[0];
+      $('item-input').value = top ? top.name : '';
+      itemAuto = true;
+    }
+    itemOwner = categoryId;
+    renderItemChips();
+  }
+
+  function renderItemChips() {
+    if (!selectedCat) { $('item-chips').innerHTML = ''; return; }
+    const freq = frequentItems(selectedCat).slice(0, MAX_FREQUENT);
+    const names = new Set(freq.map((f) => f.name));
+    const suggestions = Categories.get(selectedCat).items.filter((n) => !names.has(n));
+    const chips = [
+      ...freq.map((f) => `<button type="button" class="chip frequent" data-item="${Utils.escapeHtml(f.name)}">★ ${Utils.escapeHtml(f.name)}<small>${f.count}</small></button>`),
+      ...suggestions.map((n) => `<button type="button" class="chip" data-item="${Utils.escapeHtml(n)}">${Utils.escapeHtml(n)}</button>`),
+    ].slice(0, MAX_CHIPS);
+    $('item-chips').innerHTML = chips.join('');
+    highlightChip();
+  }
+
+  function highlightChip() {
+    const v = $('item-input').value.trim();
+    $('item-chips').querySelectorAll('[data-item]').forEach((c) => c.classList.toggle('active', c.dataset.item === v));
+  }
+
+  /* ---------- 送出 ---------- */
+  function readForm() {
+    return {
+      amount: $('amount-input').value.trim(),
+      date: $('date-input').value,
+      categoryId: selectedCat,
+      itemName: $('item-input').value.trim(),
+      note: $('note-input').value.trim(),
+    };
+  }
+
+  function onSubmit(e) {
+    e.preventDefault();
+    const form = $('expense-form');
+    const data = readForm();
+    const { valid, errors } = Validation.expense(data);
+    if (!valid) {
+      UI.showFieldErrors(form, errors);
+      UI.toast(Object.values(errors)[0], 'warn');
+      const first = form.querySelector('[aria-invalid="true"]');
+      if (first) first.focus();
+      return;
+    }
+    UI.clearFieldErrors(form);
+
+    const record = {
+      date: data.date,
+      amount: Utils.round2(Number(data.amount.replace(/,/g, ''))),
+      categoryId: data.categoryId,
+      itemName: data.itemName,
+      note: data.note,
+      paymentMethod: null, // 預留欄位
+    };
+
+    const wasEditing = Boolean(editingId);
+    if (wasEditing) {
+      Store.updateExpense(editingId, record);
+    } else {
+      Store.addExpense(record);
+      Store.incrementItem(record.categoryId, record.itemName);
+    }
+    showBanner(record, wasEditing);
+
+    if (wasEditing) {
+      resetForm();
+    } else {
+      // 保留類別與品項，方便連續記同一類；金額與備註清空
+      $('amount-input').value = '';
+      $('note-input').value = '';
+      $('date-input').value = Utils.today();
+      renderItemChips();
+      if (window.matchMedia('(min-width: 768px)').matches) $('amount-input').focus();
+    }
+  }
+
+  /** 送出後在頂部顯示該類別本月剩餘預算 */
+  function showBanner(record, wasEditing) {
+    const banner = $('expense-banner');
+    const c = Categories.get(record.categoryId);
+    const month = Utils.monthOf(record.date);
+    const monthLabel = month === Utils.currentMonth() ? '本月' : Utils.formatMonth(month);
+    const s = Budget.categoryStatus(month, record.categoryId);
+    const prefix = wasEditing ? '✅ 已更新' : `✅ 已記錄 ${record.itemName} ${Utils.formatMoney(record.amount)}`;
+    let text;
+    let notice = false;
+    if (!s.hasBudget) {
+      text = `${prefix}。「${c.name}」${monthLabel}尚未編列預算，可到「設定」調整分配比例。`;
+      notice = true;
+    } else if (s.remaining >= 0) {
+      const used = Utils.formatPercent(s.spent / s.budget);
+      text = `${prefix}。「${c.name}」${monthLabel}剩餘 ${Utils.formatMoney(s.remaining)}（已用 ${used}）`;
+    } else {
+      text = `${prefix}。「${c.name}」${monthLabel}已超出預算 ${Utils.formatMoney(-s.remaining)}，接下來可以多留意這個類別 🙂`;
+      notice = true;
+    }
+    banner.textContent = text;
+    banner.classList.toggle('notice-banner', notice);
+    banner.hidden = false;
+  }
+
+  /* ---------- 重設 / 預填 / 編輯 / 刪除 ---------- */
+  function resetForm() {
+    editingId = null;
+    selectedCat = null;
+    itemAuto = true;
+    itemOwner = null;
+    $('amount-input').value = '';
+    $('item-input').value = '';
+    $('note-input').value = '';
+    $('date-input').value = Utils.today();
+    $('date-input').max = Utils.today();
+    $('category-hint').textContent = '';
+    $('item-chips').innerHTML = '';
+    $('category-grid').querySelectorAll('[data-cat]').forEach((b) => b.setAttribute('aria-checked', 'false'));
+    $('expense-mode').hidden = true;
+    $('expense-submit').textContent = '記一筆';
+    UI.clearFieldErrors($('expense-form'));
+  }
+
+  /** 從首頁快速入口帶入類別與品項 */
+  function prefill({ categoryId, itemName }) {
+    if (editingId) resetForm();
+    Nav.go('expense');
+    selectCategory(categoryId, { autoItem: false });
+    if (itemName) {
+      $('item-input').value = itemName;
+      itemAuto = false;
+      highlightChip();
+    }
+    setTimeout(() => $('amount-input').focus(), 50);
+  }
+
+  function edit(id) {
+    const e = Store.getExpense(id);
+    if (!e) { UI.toast('找不到這筆紀錄，可能已被刪除', 'warn'); return; }
+    Nav.go('expense');
+    resetForm();
+    editingId = id;
+    $('amount-input').value = String(e.amount);
+    $('date-input').value = e.date;
+    $('note-input').value = e.note || '';
+    $('item-input').value = e.itemName;
+    itemAuto = false;
+    selectCategory(e.categoryId, { autoItem: false });
+    $('expense-mode').hidden = false;
+    $('expense-submit').textContent = '儲存修改';
+    $('expense-banner').hidden = true;
+  }
+
+  async function remove(id) {
+    const e = Store.getExpense(id);
+    if (!e) return;
+    const ok = await UI.confirm({
+      title: '刪除紀錄',
+      message: `確定要刪除「${e.itemName} ${Utils.formatMoney(e.amount)}」（${e.date}）嗎？`,
+      confirmText: '刪除',
+    });
+    if (!ok) return;
+    Store.deleteExpense(id);
+    if (editingId === id) resetForm();
+    UI.toast('已刪除這筆紀錄', 'success');
+  }
+
+  return { init, render, prefill, edit, resetForm };
+})();
