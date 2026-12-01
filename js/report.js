@@ -3,6 +3,9 @@
  * 職責：月底報告 —— 圓餅圖、預算 / 實際比較、超支分析、下月提醒（規則產生），
  * 以及成就感的「比較層」：與上月比較、列出做得好的類別（至少一項）。
  * 語氣保持中立：超支時說「下次可以怎麼做」，不使用紅字或扣分式文字。
+ *
+ * 注意：compute() 的圓餅圖與超支分析只使用該月的支出紀錄與預算，
+ * 「已省下」（願望清單）與「剩餘餐費」（每餐預算）都不納入計算，只在最後以獨立區塊顯示。
  */
 const Report = (() => {
   const $ = (id) => document.getElementById(id);
@@ -200,8 +203,21 @@ const Report = (() => {
           <h2>下月提醒</h2>
           <div class="tip-box">💡 ${esc(r.tip)}</div>
         </article>
+
+        ${extrasHtml()}
       </div>`;
     Charts.pie(document.getElementById('report-chart'), Charts.fromCategoryTotals(r.byCat));
+  }
+
+  /** 獨立區塊：願望清單「已省下」累計（不納入上方任何計算） */
+  function extrasHtml() {
+    const saved = Number(Store.getProfile().savedTotal) || 0;
+    if (!saved) return '';
+    return `
+        <article class="card span-2">
+          <h2>其他紀錄 <small class="muted">不納入上方的預算比較與超支分析</small></h2>
+          <p>願望清單累計已省下 <strong>${Utils.formatMoney(saved)}</strong>（所有月份合計）</p>
+        </article>`;
   }
 
   function comparisonHtml(r) {

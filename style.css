@@ -19,6 +19,9 @@
   --ok-soft: #e6f4ec;
   --notice: #9a6a14;      /* 中性的提醒色（不使用紅字） */
   --notice-soft: #fdf3e1;
+  --danger: #b42318;      /* 紅色警告：只用於每餐預算與資料錯誤，文字保持中性 */
+  --danger-soft: #fdecea;
+  --danger-border: #f5c2bd;
   --radius: 16px;
   --radius-sm: 10px;
   --shadow: 0 1px 2px rgba(15, 23, 42, .05), 0 4px 16px rgba(15, 23, 42, .05);
@@ -658,6 +661,71 @@ table.budget-table { width: 100%; border-collapse: collapse; font-size: .9rem; m
 .plan-table tr.is-highlight th, .plan-table tr.is-highlight td { background: var(--accent-soft); font-weight: 700; }
 .plan-table .tag { margin-top: 4px; }
 
+/* ---------- 紅色警告（只用於每餐預算與分帳資料錯誤） ---------- */
+.alert-danger {
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft);
+  color: var(--danger);
+  border: 1px solid var(--danger-border);
+  font-weight: 600;
+}
+.alert-danger[hidden] { display: none; }
+.home-alert { margin-bottom: 16px; }
+.text-danger { color: var(--danger); }
+
+/* ---------- 每餐預算 ---------- */
+.meal-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.meal-msg { margin: 8px 0; padding: 8px 12px; border-radius: var(--radius-sm); font-size: .92rem; }
+.meal-info { background: var(--primary-soft); color: var(--primary-dark); }
+.meal-notice { background: var(--notice-soft); color: var(--notice); }
+.meal-danger { background: var(--danger-soft); color: var(--danger); font-weight: 600; }
+
+/* ---------- 打工時間換算 ---------- */
+.record-work { font-size: .78rem; color: var(--muted); margin-top: 1px; }
+
+/* ---------- 願望清單 ---------- */
+.saved-line { font-size: 1.05rem; margin: 4px 0 8px; }
+.saved-line strong { color: var(--ok); font-size: 1.25rem; }
+.wish-due-item { background: var(--accent-soft); border-radius: var(--radius-sm); padding: 10px 12px !important; }
+
+/* ---------- 室友分帳 ---------- */
+.split-top .form-row-inline { margin-bottom: 4px; }
+.split-grid { margin-top: 16px; }
+.split-list { list-style: none; margin: 0; padding: 0; }
+.split-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: var(--tap);
+  border-bottom: 1px solid var(--border);
+}
+.split-list li > span:first-child { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.bal-pos { color: var(--ok); }
+.bal-neg { color: var(--notice); }
+.split-transfers { padding-left: 20px; margin: 8px 0; }
+.split-transfers li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; }
+.split-member-rows { display: flex; flex-direction: column; gap: 8px; }
+.split-member-row { display: flex; align-items: center; gap: 8px; }
+.split-member-row .input { flex: 1 1 auto; min-width: 0; }
+.split-member-row .split-me { margin: 0; font-weight: 500; white-space: nowrap; }
+.bill-shares { margin-top: 10px; }
+.share-inputs { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.share-input { display: flex; align-items: center; gap: 8px; }
+.share-input span { flex: 0 0 6em; overflow-wrap: anywhere; }
+.share-input .input { flex: 1 1 auto; min-width: 0; }
+.remaining-ok { color: var(--ok); font-weight: 600; }
+.remaining-off { color: var(--notice); font-weight: 600; }
+.bill-list { list-style: none; margin: 0; padding: 0; }
+.bill-list li { padding: 10px 0; border-bottom: 1px solid var(--border); }
+.bill-list li:last-child { border-bottom: 0; }
+.bill-list li.is-settlement { color: var(--muted); }
+.bill-line { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.bill-line strong:first-child { min-width: 0; overflow-wrap: anywhere; }
+.bill-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
+
 /* =========================================================
    電腦版：寬度 768px 以上
    ========================================================= */
@@ -705,6 +773,7 @@ table.budget-table { width: 100%; border-collapse: collapse; font-size: .9rem; m
   .expense-amount-card { position: sticky; top: 72px; }
   .banner { top: 64px; }
   .alloc-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .share-inputs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .summary-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .chart-box { height: 340px; }
   .reminder-banner { width: calc(100% - 48px); max-width: calc(1100px - 48px); }

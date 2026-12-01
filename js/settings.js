@@ -19,6 +19,8 @@ const Settings = (() => {
     // 資料變動時，若使用者正在編輯預算就不覆蓋表單
     if (reason === 'nav' || !Budget.isDirty()) Budget.renderForm();
     Subscription.renderSettingsCard();
+    WorkEquivalent.renderSettings();
+    MealBudget.renderSettings();
     Reminder.renderSettings();
     Voice.renderSettings();
     Pairing.renderStatus();

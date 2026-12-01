@@ -198,13 +198,16 @@ const UI = (() => {
   /* ---------- 紀錄列表項目（首頁、統計共用） ---------- */
   function recordItemHtml(e) {
     const c = Categories.get(e.categoryId);
-    const sub = [Utils.formatDate(e.date), c.name, e.note].filter(Boolean).map(esc).join(' · ');
+    const meal = typeof MealBudget !== 'undefined' ? MealBudget.mealLabel(e.mealType) : '';
+    const sub = [Utils.formatDate(e.date), c.name, meal, e.note].filter(Boolean).map(esc).join(' · ');
+    const work = typeof WorkEquivalent !== 'undefined' ? WorkEquivalent.label(e.amount) : '';
     return `
       <li class="record">
         <img class="record-icon" src="${esc(c.icon)}" alt="" width="36" height="36" loading="lazy">
         <div class="record-main">
           <div class="record-title">${esc(e.itemName)}</div>
           <div class="record-sub">${sub}</div>
+          ${work ? `<div class="record-work">${esc(work)}</div>` : ''}
         </div>
         <div class="record-amount">${Utils.formatMoney(e.amount)}</div>
         <div class="record-actions">

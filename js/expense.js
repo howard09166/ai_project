@@ -14,6 +14,7 @@ const Expense = (() => {
   let editingId = null;
   let itemAuto = true; // 品項欄位是否為系統自動帶入（使用者手動輸入後為 false）
   let itemOwner = null; // 目前品項是在哪個類別下選的（null = 尚未選類別時輸入）
+  let selectedMeal = '';       // 餐別（只有食品與飲料可選）
   let invoiceFromScan = false; // 發票號碼是否由「掃描發票」帶入（決定 source 為 scan 或 manual）
   let submitting = false;
 
@@ -41,6 +42,11 @@ const Expense = (() => {
       itemOwner = selectedCat;
       highlightChip();
       UI.setFieldError($('expense-form'), 'itemName', '');
+    });
+    $('meal-chips').addEventListener('click', (e) => {
+      const chip = e.target.closest('[data-meal]');
+      if (!chip) return;
+      setMeal(selectedMeal === chip.dataset.meal ? '' : chip.dataset.meal); // 再點一次取消
     });
     $('invoice-input').addEventListener('input', () => {
       invoiceFromScan = false;
@@ -113,6 +119,9 @@ const Expense = (() => {
     });
     const c = Categories.get(categoryId);
     $('category-hint').textContent = `${c.name}：${c.description}`;
+    // 餐別只適用於食品與飲料
+    $('meal-row').hidden = categoryId !== MealBudget.MEAL_CATEGORY;
+    if (categoryId !== MealBudget.MEAL_CATEGORY) setMeal('');
     UI.setFieldError($('expense-form'), 'categoryId', '');
 
     // 品項是自動帶入的、空白的、或屬於「另一個類別」時，改帶新類別最常用的品項；
@@ -140,6 +149,16 @@ const Expense = (() => {
     highlightChip();
   }
 
+  function setMeal(meal) {
+    selectedMeal = MealBudget.isValidMealType(meal) ? meal : '';
+    $('meal-chips').querySelectorAll('[data-meal]').forEach((b) => {
+      const on = b.dataset.meal === selectedMeal;
+      b.setAttribute('aria-checked', String(on));
+      b.classList.toggle('active', on);
+    });
+    UI.setFieldError($('expense-form'), 'mealType', '');
+  }
+
   function highlightChip() {
     const v = $('item-input').value.trim();
     $('item-chips').querySelectorAll('[data-item]').forEach((c) => c.classList.toggle('active', c.dataset.item === v));
@@ -155,6 +174,7 @@ const Expense = (() => {
       note: $('note-input').value.trim(),
       storeName: $('store-input').value.trim(),
       invoiceNumber: $('invoice-input').value,
+      mealType: selectedCat === MealBudget.MEAL_CATEGORY ? selectedMeal : '',
     };
   }
 
@@ -223,8 +243,12 @@ const Expense = (() => {
       storeName: data.storeName,
       invoiceNumber,
       source,
+      mealType: data.mealType,
       paymentMethod: null, // 預留欄位
     };
+    // 編輯時保留原本的參照（分帳、願望清單）
+    if (old && old.splitBillId) record.splitBillId = old.splitBillId;
+    if (old && old.wishId) record.wishId = old.wishId;
 
     // 重複入帳檢查：發票號碼重複會阻止儲存；手動新增且沒有發票號碼時，另檢查同日同金額同店家
     submitting = true;
@@ -308,6 +332,8 @@ const Expense = (() => {
     $('category-hint').textContent = '';
     $('item-chips').innerHTML = '';
     $('category-grid').querySelectorAll('[data-cat]').forEach((b) => b.setAttribute('aria-checked', 'false'));
+    $('meal-row').hidden = true;
+    setMeal('');
     $('expense-mode').hidden = true;
     $('expense-submit').textContent = '記一筆';
     UI.clearFieldErrors($('expense-form'));
@@ -341,6 +367,7 @@ const Expense = (() => {
     $('item-input').value = e.itemName;
     itemAuto = false;
     selectCategory(e.categoryId, { autoItem: false });
+    setMeal(e.mealType || '');
     $('expense-mode').hidden = false;
     $('expense-submit').textContent = '儲存修改';
     $('expense-banner').hidden = true;

@@ -18,7 +18,8 @@ const App = (() => {
     Nav.register('report', Report.render);
     Nav.register('settings', Settings.render);
     Nav.register('bank', Bank.render);
-    Nav.register('roommate', Roommate.render);
+    Nav.register('roommate', Split.render);
+    Nav.register('wishlist', Wishlist.render);
     Nav.register('paywall', Subscription.renderPaywall);
     // 室友分帳屬於進階版：沒有權限時改顯示付費牆
     Nav.setGuard('roommate', Subscription.guardPage('roommateSplit'));
@@ -27,7 +28,8 @@ const App = (() => {
   async function start() {
     Nav.init();
     registerPages();
-    [Expense, Voice, Stats, Report, Budget, Pairing, CsvImport, Backup, DemoData, Subscription, Reminder, Settings]
+    [Expense, Voice, Stats, Report, Budget, Pairing, CsvImport, Backup, DemoData, Subscription, Reminder,
+      WorkEquivalent, MealBudget, Wishlist, Settings]
       .forEach((m) => m.init());
     Store.onStatus(UI.renderSyncStatus);
     Store.onChange(onDataChange);

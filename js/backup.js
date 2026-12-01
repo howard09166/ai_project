@@ -1,7 +1,8 @@
 /**
  * backup.js
  * 職責：JSON 備份的匯出與匯入（還原）。
- * 匯出內容：預算、支出紀錄、徽章、常用品項。匯入前會顯示確認對話框。
+ * 匯出內容：預算、支出紀錄、徽章、常用品項、願望清單、使用者設定（另含分帳群組，僅供參考）。
+ * 匯入時還原上述資料（分帳群組保留目前的資料不覆蓋）。匯入前會顯示確認對話框。
  */
 const Backup = (() => {
   const $ = (id) => document.getElementById(id);
@@ -30,14 +31,17 @@ const Backup = (() => {
     if (!obj || typeof obj !== 'object') return { error: '檔案內容不是有效的備份格式' };
     if (obj.app && obj.app !== APP_ID) return { error: '這不是本記帳本匯出的備份檔' };
     const pick = (k) => (obj[k] && typeof obj[k] === 'object' && !Array.isArray(obj[k]) ? obj[k] : {});
-    const data = { budgets: pick('budgets'), expenses: {}, achievements: pick('achievements'), itemFrequency: pick('itemFrequency') };
+    const data = {
+      budgets: pick('budgets'), expenses: {}, achievements: pick('achievements'), itemFrequency: pick('itemFrequency'),
+      wishlist: {}, profile: pick('profile'),
+    };
     if (!obj.expenses && !obj.budgets) return { error: '備份檔中找不到紀錄或預算資料' };
 
     let skipped = 0;
     Object.entries(pick('expenses')).forEach(([id, e]) => {
       const v = e && Validation.expense({
         amount: String(e.amount), date: e.date, categoryId: e.categoryId, itemName: e.itemName, note: e.note || '',
-        invoiceNumber: e.invoiceNumber || '', storeName: e.storeName || '',
+        invoiceNumber: e.invoiceNumber || '', storeName: e.storeName || '', mealType: e.mealType || '',
       });
       if (!v || !v.valid || !/^[\w-]{1,64}$/.test(id)) { skipped += 1; return; }
       data.expenses[id] = {
@@ -45,6 +49,17 @@ const Backup = (() => {
         note: String(e.note || ''), paymentMethod: e.paymentMethod ?? null, createdAt: Number(e.createdAt) || Date.now(),
         invoiceNumber: Utils.normalizeInvoice(e.invoiceNumber), storeName: String(e.storeName || '').trim(),
         source: InvoiceDedupe.isValidSource(e.source) ? e.source : 'manual',
+        mealType: e.mealType || '',
+      };
+      if (typeof e.splitBillId === 'string') data.expenses[id].splitBillId = e.splitBillId;
+      if (typeof e.wishId === 'string') data.expenses[id].wishId = e.wishId;
+    });
+    Object.entries(pick('wishlist')).forEach(([id, w]) => {
+      const v = w && Wishlist.validate({ name: w.name, price: String(w.price), categoryId: w.categoryId, cooldownHours: w.cooldownHours });
+      if (!v || !v.valid || !/^[\w-]{1,64}$/.test(id) || !Wishlist.STATUS_LABELS[w.status]) return;
+      data.wishlist[id] = {
+        name: String(w.name).trim(), price: Number(w.price), categoryId: w.categoryId, cooldownHours: Number(w.cooldownHours),
+        addedAt: Number(w.addedAt) || Date.now(), dueAt: Number(w.dueAt) || Date.now(), status: w.status,
       };
     });
     Object.keys(data.budgets).forEach((m) => { if (!/^\d{4}-\d{2}$/.test(m)) delete data.budgets[m]; });

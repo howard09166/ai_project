@@ -7,7 +7,7 @@
  * 需要權限的頁面可用 Nav.setGuard(頁面, fn) 加上守門：fn 回傳另一個頁面名稱時，改顯示該頁（例如付費牆）。
  */
 const Nav = (() => {
-  const PAGES = ['home', 'expense', 'voice', 'stats', 'report', 'settings', 'bank', 'roommate', 'paywall'];
+  const PAGES = ['home', 'expense', 'voice', 'stats', 'report', 'settings', 'bank', 'roommate', 'paywall', 'wishlist'];
   const handlers = {};
   const guards = {};
   let current = null;

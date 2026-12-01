@@ -60,6 +60,14 @@ const Validation = (() => {
     return null;
   }
 
+  /** 餐別（選填）：只有「食品與飲料」可以選 */
+  function mealType(value, categoryId) {
+    if (!value) return null;
+    if (!['breakfast', 'lunch', 'dinner', 'snack'].includes(value)) return '餐別不正確，請重新選擇';
+    if (categoryId !== 'food_drink') return '只有「食品與飲料」可以選擇餐別';
+    return null;
+  }
+
   /** 驗證一筆支出，回傳 { valid, errors: { 欄位: 訊息 } } */
   function expense(data) {
     const errors = {};
@@ -71,6 +79,7 @@ const Validation = (() => {
       note: note(data.note),
       invoiceNumber: invoiceNumber(data.invoiceNumber),
       storeName: storeName(data.storeName),
+      mealType: mealType(data.mealType, data.categoryId),
     };
     Object.entries(checks).forEach(([k, msg]) => { if (msg) errors[k] = msg; });
     return { valid: Object.keys(errors).length === 0, errors };
@@ -106,5 +115,5 @@ const Validation = (() => {
     return { valid: true, total, message: '' };
   }
 
-  return { amount, date, category, itemName, note, invoiceNumber, storeName, expense, budget, allocationPercents };
+  return { amount, date, category, itemName, note, invoiceNumber, storeName, mealType, expense, budget, allocationPercents };
 })();

@@ -25,6 +25,8 @@ const Home = (() => {
     renderRecent();
     renderCategories(month);
     renderAchievements(month);
+    MealBudget.renderHome();
+    Wishlist.renderHome();
   }
 
   function renderBudget(month) {

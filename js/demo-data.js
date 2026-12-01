@@ -36,6 +36,8 @@ const DemoData = (() => {
     // 超市與購物的紀錄附上發票號碼（來源標為「掃描」），用來展示「已入帳發票」清單。
     // 號碼由流水號推得、不使用亂數，避免改變其他示範資料的內容。
     const WITH_INVOICE = { 超市採買: '全聯', 衣服: 'UNIQLO', '3C 用品': '燦坤' };
+    // 三餐標記餐別，用來展示「平均每餐價格」
+    const MEALS = { 早餐: 'breakfast', 午餐: 'lunch', 晚餐: 'dinner' };
     const add = (date, categoryId, itemName, amount, note = '') => {
       seq += 1;
       const id = `demo-${date.replace(/-/g, '')}-${String(seq).padStart(4, '0')}`;
@@ -45,6 +47,7 @@ const DemoData = (() => {
       expenses[id] = {
         date, amount, categoryId, itemName, note, paymentMethod: null, createdAt,
         storeName: store, invoiceNumber, source: store ? 'scan' : 'manual',
+        mealType: MEALS[itemName] || '',
       };
       freq[categoryId] = freq[categoryId] || {};
       freq[categoryId][itemName] = (freq[categoryId][itemName] || 0) + 1;
@@ -97,6 +100,17 @@ const DemoData = (() => {
       expenses,
       achievements: {},
       itemFrequency,
+      wishlist: demoWishes(),
+    };
+  }
+
+  /** 示範願望：一個冷靜中、一個已到期（等你決定）；不建立任何支出，不影響其他示範數字 */
+  function demoWishes() {
+    const now = Date.now();
+    const H = 3600 * 1000;
+    return {
+      'demo-wish-1': { name: '藍牙耳機', price: 1290, categoryId: 'shopping', cooldownHours: 72, addedAt: now - 20 * H, dueAt: now + 52 * H, status: 'cooling' },
+      'demo-wish-2': { name: '桌遊', price: 890, categoryId: 'entertainment', cooldownHours: 24, addedAt: now - 30 * H, dueAt: now - 6 * H, status: 'cooling' },
     };
   }
 

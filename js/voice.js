@@ -170,6 +170,16 @@ const Voice = (() => {
     };
   }
 
+  /** 餐別：句中出現「早餐、午餐、晚餐」時自動帶入（早午餐算午餐） */
+  function findMealType(text) {
+    const t = String(text || '');
+    if (t.includes('早午餐')) return 'lunch';
+    if (t.includes('早餐')) return 'breakfast';
+    if (t.includes('午餐')) return 'lunch';
+    if (t.includes('晚餐')) return 'dinner';
+    return '';
+  }
+
   function stripEdges(s) {
     let out = s.replace(/[\s，。,.!！?？、]+/g, ' ').trim();
     let changed = true;
@@ -214,7 +224,11 @@ const Voice = (() => {
       amount: amount ? amount.value : null,
       categoryId: cat ? cat.categoryId : '',
       itemName,
+      mealType: findMealType(input),
     };
+    // 說了早餐 / 午餐 / 晚餐但判斷不出類別時，類別視為食品與飲料
+    if (result.mealType && !result.categoryId) result.categoryId = 'food_drink';
+    if (result.categoryId !== 'food_drink') result.mealType = '';
     result.missing = ['amount', 'categoryId', 'itemName'].filter((k) => result[k] === null || result[k] === '');
     return result;
   }
@@ -405,6 +419,8 @@ const Voice = (() => {
     $('voice-amount').value = r.amount === null ? '' : String(r.amount);
     $('voice-category').innerHTML = categoryOptions(r.categoryId);
     $('voice-item').value = r.itemName;
+    $('voice-meal').value = r.mealType || '';
+    syncMealField();
     const form = $('voice-form');
     UI.clearFieldErrors(form);
     const labels = { amount: '金額', categoryId: '類別', itemName: '品項' };
@@ -419,6 +435,13 @@ const Voice = (() => {
     setMicState('idle');
     const firstMissing = r.missing.length ? form.querySelector(`[data-field="${r.missing[0]}"]`) : $('voice-confirm');
     setTimeout(() => firstMissing && firstMissing.focus(), 30);
+  }
+
+  /** 確認畫面：類別為食品與飲料時才顯示餐別 */
+  function syncMealField() {
+    const isFood = $('voice-category').value === MealBudget.MEAL_CATEGORY;
+    $('voice-meal-field').hidden = !isFood;
+    if (!isFood) $('voice-meal').value = '';
   }
 
   function closeConfirm() {
@@ -445,6 +468,7 @@ const Voice = (() => {
       categoryId: $('voice-category').value,
       itemName: $('voice-item').value.trim(),
       note: '',
+      mealType: $('voice-category').value === MealBudget.MEAL_CATEGORY ? $('voice-meal').value : '',
     };
     const { valid, errors } = Validation.expense(data);
     if (!valid) {
@@ -467,6 +491,7 @@ const Voice = (() => {
       storeName: '',
       invoiceNumber: '',
       source: inputMode === 'voice' ? 'voice' : 'manual',
+      mealType: data.mealType,
       paymentMethod: null,
     };
     saving = true;
@@ -503,6 +528,7 @@ const Voice = (() => {
     });
     $('voice-form').addEventListener('submit', submitConfirm);
     $('voice-cancel').addEventListener('click', cancelConfirm);
+    $('voice-category').addEventListener('change', syncMealField);
     $('voice-again').addEventListener('click', () => { $('voice-result').hidden = true; startListening(); });
     $('voice-form').addEventListener('input', (e) => {
       const field = e.target.dataset.field;

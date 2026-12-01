@@ -41,6 +41,21 @@ const Budget = (() => {
   }
   function monthTotal(month) { return Utils.round2(Utils.sum(Object.values(spentByCategory(month)))); }
 
+  /**
+   * 依「計算範圍」取得某月的預算與已花費（每餐預算使用）。
+   * @param {'food'|'all'} scope food = 食品與飲料的類別預算；all = 全部可花費生活費
+   * @returns {{ hasBudget: boolean, budget: number, spent: number, remaining: number }}
+   */
+  function scopeStatus(month, scope) {
+    const b = getForMonth(month);
+    if (scope === 'all') {
+      const budget = spendable(b);
+      const spent = monthTotal(month);
+      return { hasBudget: Boolean(b) && budget > 0, budget, spent, remaining: Utils.round2(budget - spent) };
+    }
+    return categoryStatus(month, 'food_drink');
+  }
+
   /** 某類別某月的預算狀態 */
   function categoryStatus(month, categoryId) {
     const b = getForMonth(month);
@@ -159,6 +174,6 @@ const Budget = (() => {
 
   return {
     init, renderForm, isDirty,
-    getForMonth, spendable, categoryBudget, spentByCategory, monthTotal, categoryStatus,
+    getForMonth, spendable, categoryBudget, spentByCategory, monthTotal, categoryStatus, scopeStatus,
   };
 })();

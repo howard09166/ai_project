@@ -11,8 +11,8 @@
  */
 const InvoiceDedupe = (() => {
   const esc = Utils.escapeHtml;
-  const SOURCES = Object.freeze(['scan', 'manual', 'voice', 'import']);
-  const SOURCE_LABELS = Object.freeze({ scan: '掃描', manual: '手動', voice: '語音', import: '匯入' });
+  const SOURCES = Object.freeze(['scan', 'manual', 'voice', 'import', 'split', 'wish']);
+  const SOURCE_LABELS = Object.freeze({ scan: '掃描', manual: '手動', voice: '語音', import: '匯入', split: '分帳', wish: '願望清單' });
 
   const normalize = Utils.normalizeInvoice;
   /** 驗證發票號碼格式；空白視為「沒有發票號碼」而通過。回傳錯誤訊息或 null */

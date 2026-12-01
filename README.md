@@ -1,6 +1,6 @@
 # 大學生記帳本（大學生記帳軟體專題）
 
-給大學生使用的網頁記帳本：3 秒快速記帳、語音記帳、月預算分配、品項統計、月底報告、成就徽章、分享卡片、QR Code 手機配對、CSV 匯入與 JSON 備份、發票重複防護、每日提醒，以及訂閱方案介面（模擬）。
+給大學生使用的網頁記帳本：3 秒快速記帳、語音記帳、月預算分配、品項統計、月底報告、成就徽章、分享卡片、QR Code 手機配對、CSV 匯入與 JSON 備份、發票重複防護、每日提醒、打工時間換算、室友分帳、每餐預算警告、願望清單冷靜期，以及訂閱方案介面（模擬）。
 
 - 純 HTML / CSS / JavaScript（不需要建置工具），一份 `index.html`、一份 `style.css`，手機與電腦共用（響應式）
 - 資料：Firebase Firestore（匿名登入），離線時先存 localStorage，恢復連線後自動同步
@@ -35,8 +35,10 @@
     ├── auth.js                Firebase 初始化、匿名登入、資料 uid
     ├── nav.js                 單頁式頁面切換（#hash），可設定頁面守門（付費牆）
     ├── subscription.js        訂閱方案設定、hasFeature()、付費牆、設定頁「方案」區塊
-    ├── budget.js              月預算計算與設定表單
-    ├── expense.js             快速記帳、常用品項、店家 / 發票號碼、掃描發票入口、編輯 / 刪除
+    ├── budget.js              月預算計算與設定表單（含每餐預算的計算範圍）
+    ├── meal-budget.js         每餐可用金額、平均每餐價格（中位數）、每餐警告、餐別
+    ├── work-equivalent.js     打工時間換算、時薪設定
+    ├── expense.js             快速記帳、常用品項、餐別、店家 / 發票號碼、掃描發票入口、編輯 / 刪除
     ├── voice.js               語音記帳：語音辨識、規則解析、確認畫面、語音播報
     ├── reminder.js            每日提醒：站內橫幅、瀏覽器通知
     ├── achievements.js        連續記帳天數、守住預算類別數、徽章
@@ -46,7 +48,9 @@
     ├── share.js               分享卡片（html2canvas、Web Share API）
     ├── pairing.js             QR Code 手機配對
     ├── bank.js                銀行連結「即將推出」頁
-    ├── roommate.js            室友分帳「即將推出」頁（進階版功能）
+    ├── split-settle.js        室友分帳純計算：平分、帳單驗證、餘額、最少轉帳結算
+    ├── split.js               室友分帳頁面（進階版功能）
+    ├── wishlist.js            願望清單與冷靜期、已省下
     ├── csv-import.js          CSV 對帳單匯入
     ├── backup.js              JSON 備份匯出 / 匯入
     ├── demo-data.js           示範資料
@@ -127,11 +131,30 @@ service cloud.firestore {
         && (!('reminderTime' in request.resource.data)
             || (request.resource.data.reminderTime is string && request.resource.data.reminderTime.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$')))
         && (!('reminderEnabled' in request.resource.data) || request.resource.data.reminderEnabled is bool)
-        && (!('voiceAnnounce' in request.resource.data) || request.resource.data.voiceAnnounce is bool);
+        && (!('voiceAnnounce' in request.resource.data) || request.resource.data.voiceAnnounce is bool)
+        && (!('hourlyWage' in request.resource.data) || request.resource.data.hourlyWage == null
+            || (request.resource.data.hourlyWage is number && request.resource.data.hourlyWage > 0))
+        && (!('mealSettings' in request.resource.data)
+            || (request.resource.data.mealSettings.mealsPerDay is int
+                && request.resource.data.mealSettings.mealsPerDay >= 1 && request.resource.data.mealSettings.mealsPerDay <= 5
+                && request.resource.data.mealSettings.scope in ['food', 'all']))
+        && (!('savedTotal' in request.resource.data)
+            || (request.resource.data.savedTotal is int && request.resource.data.savedTotal >= 0));
 
       match /budgets/{month}            { allow read, write: if canAccess(uid); }
       match /achievements/{id}          { allow read, write: if canAccess(uid); }
       match /itemFrequency/{categoryId} { allow read, write: if canAccess(uid); }
+
+      // 願望清單
+      match /wishlist/{wishId} {
+        allow read, delete: if canAccess(uid);
+        allow create, update: if canAccess(uid)
+          && request.resource.data.name is string
+          && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 30
+          && request.resource.data.price is int && request.resource.data.price > 0
+          && request.resource.data.cooldownHours in [24, 72]
+          && request.resource.data.status in ['cooling', 'due', 'bought', 'dropped'];
+      }
 
       match /expenses/{expenseId} {
         allow read, delete: if canAccess(uid);
@@ -142,7 +165,9 @@ service cloud.firestore {
           && request.resource.data.itemName.size() > 0
           && request.resource.data.itemName.size() <= 30
           && (!('source' in request.resource.data)
-              || request.resource.data.source in ['scan', 'manual', 'voice', 'import'])
+              || request.resource.data.source in ['scan', 'manual', 'voice', 'import', 'split', 'wish'])
+          && (!('mealType' in request.resource.data)
+              || request.resource.data.mealType in ['', 'breakfast', 'lunch', 'dinner', 'snack'])
           && (!('invoiceNumber' in request.resource.data)
               || (request.resource.data.invoiceNumber is string
                   && (request.resource.data.invoiceNumber == ''
@@ -155,6 +180,30 @@ service cloud.firestore {
         allow create: if signedIn() && request.auth.uid == deviceUid
           && validPairing(request.resource.data.code, uid);
         allow update: if false;
+      }
+    }
+
+    // ===== 室友分帳：只有群組建立者（管理員，含其已配對裝置）可以讀寫 =====
+    match /splitGroups/{groupId} {
+      function group() { return get(/databases/$(database)/documents/splitGroups/$(groupId)).data; }
+
+      allow read, delete: if signedIn() && canAccess(resource.data.createdBy);
+      allow create: if signedIn() && canAccess(request.resource.data.createdBy)
+        && request.resource.data.name is string && request.resource.data.name.size() > 0
+        && request.resource.data.memberIds is list && request.resource.data.memberIds.size() >= 2
+        && request.resource.data.members is map;
+      allow update: if signedIn() && canAccess(resource.data.createdBy)
+        && request.resource.data.createdBy == resource.data.createdBy
+        && request.resource.data.memberIds is list && request.resource.data.memberIds.size() >= 2;
+
+      match /bills/{billId} {
+        allow read, delete: if signedIn() && canAccess(group().createdBy);
+        allow create, update: if signedIn() && canAccess(group().createdBy)
+          && request.resource.data.amount is int && request.resource.data.amount > 0
+          && request.resource.data.payerId in group().memberIds
+          && request.resource.data.splitType in ['equal', 'custom']
+          && request.resource.data.shares is map
+          && request.resource.data.shares.keys().hasOnly(group().memberIds);
       }
     }
 
@@ -180,7 +229,8 @@ service cloud.firestore {
 }
 ```
 
-> ⚠️ 第二階段更新了 `users/{uid}` 與 `expenses` 的規則（方案 / 提醒欄位、`source`、`invoiceNumber`），**已經貼過舊規則的話請重新貼上並發布**。
+> ⚠️ 第二、三階段更新了 `users/{uid}`、`expenses` 的規則，並新增 `wishlist` 與 `splitGroups`（含 `bills`）的規則，**已經貼過舊規則的話請重新貼上並發布**。
+> 分帳群組的權限：目前只有建立者（`createdBy`，以及透過 QR Code 配對到同一個帳號的裝置）可以讀寫；其他成員只是名字，還不能登入查看。分攤加總是否等於總額由前端驗證，安全規則只檢查金額為正整數、付款人與分攤對象是群組成員。
 > 目前方案（`plan`）由前端寫入，只適合展示；正式收費時應改由後端（例如 Cloud Functions 收到付款通知後）寫入，並在規則中禁止前端修改 `plan`。
 
 **為什麼多了 `users/{uid}/devices`？** 規格要求「使用者只能讀寫自己 uid 底下的資料」，但手機匿名登入會拿到另一個 auth uid。
@@ -192,15 +242,17 @@ service cloud.firestore {
 
 | 路徑 | 欄位 |
 |---|---|
-| `users/{uid}` | `createdAt`、`lastActiveAt`（時間戳記）、`plan`（`free` / `student` / `premium`，預設 `free`）、`reminderTime`（`HH:MM`，預設 `21:00`）、`reminderEnabled`、`voiceAnnounce` |
+| `users/{uid}` | `createdAt`、`lastActiveAt`（時間戳記）、`plan`（`free` / `student` / `premium`，預設 `free`）、`reminderTime`（`HH:MM`，預設 `21:00`）、`reminderEnabled`、`voiceAnnounce`、`hourlyWage`（時薪，未設定為 `null`）、`mealSettings`（`{ mealsPerDay: 1～5, scope: 'food' / 'all' }`）、`savedTotal`（願望清單已省下，整數元） |
 | `users/{uid}/budgets/{yyyy-mm}` | `totalIncome`、`savingsGoal`、`allocations`（類別 id → 0～1，合計 1） |
-| `users/{uid}/expenses/{expenseId}` | `date`（yyyy-mm-dd）、`amount`（>0）、`categoryId`、`itemName`、`note`、`paymentMethod`（預留，null）、`createdAt`、`invoiceNumber`（字串，可為空）、`source`（`scan` / `manual` / `voice` / `import`）、`storeName`（店家，可為空） |
+| `users/{uid}/expenses/{expenseId}` | `date`（yyyy-mm-dd）、`amount`（>0）、`categoryId`、`itemName`、`note`、`paymentMethod`（預留，null）、`createdAt`、`invoiceNumber`（字串，可為空）、`source`（`scan` / `manual` / `voice` / `import` / `split` / `wish`）、`storeName`（店家，可為空）、`mealType`（`breakfast` / `lunch` / `dinner` / `snack` / 空字串）、`splitBillId`（分帳參照，選填）、`wishId`（願望參照，選填） |
 | `users/{uid}/achievements/{achievementId}` | `unlockedAt` |
 | `users/{uid}/itemFrequency/{categoryId}` | `items`（品項名稱 → 使用次數） |
+| `users/{uid}/wishlist/{wishId}` | `name`、`price`、`categoryId`、`cooldownHours`、`addedAt`、`dueAt`、`status`（見第 7-4 節） |
+| `splitGroups/{groupId}`、`…/bills/{billId}` | 室友分帳（見第 7-2 節） |
 | `users/{uid}/devices/{deviceUid}` | `code`、`pairedAt`（**額外新增**，供配對裝置通過安全規則） |
 | `pairings/{code}` | `uid`、`createdAt`、`expiresAt`（+5 分鐘）、`used` |
 
-舊資料沒有 `invoiceNumber` / `source` / `storeName` 欄位時，程式視為空白 / `manual`，不需要搬移資料。
+舊資料沒有 `invoiceNumber` / `source` / `storeName` / `mealType` 欄位時，程式視為空白 / `manual`，不需要搬移資料。
 
 預算規則：某月份沒有預算文件時，沿用「之前最近一個月份」的設定；在設定頁儲存只會寫入**本月**文件，因此不會改動過去月份。
 
@@ -269,7 +321,7 @@ service cloud.firestore {
 - 判斷功能：`Subscription.hasFeature('roommateSplit')`；沒有權限時 `Subscription.requireFeature(...)` 會開啟付費牆頁面（方案比較表 + 「升級」按鈕）。
 - **「升級」只顯示「付款功能即將推出」，不會變更方案。**
 - 目前實際有閘門的功能：
-  - `roommateSplit`：「室友分帳」頁（`js/roommate.js`，本週只有說明畫面與「即將推出」）。
+  - `roommateSplit`：「室友分帳」頁（第三階段已實作完整功能，見第 7-2 節）。
   - `voiceUnlimited`：免費版每天最多 5 筆語音記帳，超過時顯示付費牆（以當天 `source = "voice"` 的紀錄數計算）。
   - `reportAdvanced`、`adFree`：目前只有設定與比較表，尚未對應實際功能（本專案沒有廣告）。
 
@@ -297,9 +349,111 @@ service cloud.firestore {
 
 ---
 
-## 7. 測試清單與自我檢查結果
+## 7. 第三階段功能說明（打工時間、室友分帳、每餐預算、願望清單）
 
-### 7-1 第一階段
+> 一樣**不使用任何付費 API 或服務**，所有解析與計算都是本機 JavaScript 規則與數學運算；沒有金流、沒有銀行 API、沒有帳密欄位；所有提示都是頁面內元件，不使用 `alert()`。
+
+### 7-1 打工時間換算（`js/work-equivalent.js`，設定頁「💼 打工時間換算」）
+- 時薪存在 `users/{uid}.hourlyWage`（數字、必須大於 0）；未設定（`null`）時整個功能隱藏，可按「清除時薪」關閉。
+- 每筆支出的明細（首頁今日摘要 / 最近紀錄、統計頁類別明細）多一行：`分鐘數 = 金額 ÷ 時薪 × 60`，四捨五入到整數分鐘。
+  - 60 分鐘以內：「約等於打工 22 分鐘」（時薪 180、金額 65）
+  - 超過 60 分鐘：「約 1 小時 40 分鐘打工時間」；不到 1 分鐘：「約等於打工不到 1 分鐘」
+- 只顯示換算結果，不做任何評價。
+
+### 7-2 室友分帳（`js/split.js` 畫面、`js/split-settle.js` 計算；進階版功能）
+
+**進入方式**：設定 →「⭐ 方案」→「🏠 室友分帳」。免費版 / 學生方案會看到付費牆；用「切換測試方案（開發用）」切到進階版即可使用完整功能（閘門 `roommateSplit`）。
+
+**資料結構**（最上層集合，不在 `users/{uid}` 底下）：
+
+| 路徑 | 欄位 |
+|---|---|
+| `splitGroups/{groupId}` | `name`、`memberIds`（目前成員 id 陣列）、`members`（成員 id → `{ name, linkedUid }`，`linkedUid` 可為 `null`，代表只有名字的虛擬成員）、`createdBy`（建立者 uid，即管理員）、`createdAt` |
+| `splitGroups/{groupId}/bills/{billId}` | `title`、`amount`（整數元 > 0）、`payerId`、`date`（不可為未來）、`splitType`（`equal` / `custom`）、`shares`（成員 id → 整數元，加總 = `amount`）、`createdAt`；結算紀錄另有 `settlement: true` |
+
+- 建立群組：至少 2 位成員、名字不可重複（不分大小寫）。勾選「這是我」的成員會記上你的 uid（`linkedUid`），才能把你的分攤金額計入個人支出。
+- 成員管理（本週只實作管理員 = 建立者的操作）：可新增、移除。移除前若該成員餘額不為 0，會顯示「還有未結算金額，結清後才能移除」並阻止；群組至少保留 2 人。移除後過去的帳單保留，顯示為「已移除的成員」。
+- 記錄共同支出：項目名稱、金額（整數）、付款人、日期、分攤方式。
+  - **平分**：`金額 ÷ 成員數` 取整數，餘數依成員順序每人加 1 元，畫面會說明（例：100 元 3 人 → 34、33、33）。
+  - **自訂**：每位成員輸入金額，即時顯示「尚未分配 / 超出」多少；合計不等於總額時無法儲存並顯示提示。
+  - 儲存前驗證：金額 > 0、付款人與分攤對象都是群組成員、分攤加總 = 總額、日期不可為未來。
+- **個人記帳整合**：勾選「把我的分攤金額計入個人支出」（或之後在帳單上按「把我的 X 元計入個人支出」），會新增一筆個人支出：`amount` = 你的分攤金額、`source = "split"`、`splitBillId` = 帳單 id。**不會把整筆共同支出記入個人支出**；同一筆帳單只會計入一次；刪除帳單時一併刪除對應的個人支出。
+
+**餘額**：每位成員 `已付金額合計 − 應分攤金額合計`；正數應收、負數應付、0 已結清。餘額總和必須為 0，否則顯示錯誤並**不輸出結算建議**。
+
+**最少轉帳結算算法**（`SplitSettle.settle`）：
+1. 依餘額分成應收組、應付組，各組由大到小排序（金額相同時依成員順序）。
+2. 取應收最多與應付最多的兩人，轉帳金額 = 兩者絕對值較小者。
+3. 更新兩人餘額，歸零的人移出該組。
+4. 重複 2～3 直到全部為 0，輸出「成員 A 轉 X 元給成員 B」。
+
+例：A 付 900、B 付 300，三人平分 → 餘額 A +500、B −100、C −400 → 「C 轉 400 元給 A」「B 轉 100 元給 A」。
+
+限制與說明：
+- 全程使用整數運算，不會出現小數金額。
+- 這是常見的貪婪法，轉帳筆數**最多為（有餘額的人數 − 1）**，大多數情況就是最少筆數，但在少數特殊組合下不保證是數學上的絕對最少（真正的最佳解是 NP-hard 問題）。
+- 結算結果只是建議，系統不處理實際付款。實際轉帳後可按「標記已轉帳」，系統會記一筆 `settlement: true` 的結算帳單（付款人 = 轉出的人，分攤 = 收款的人），讓餘額歸零；結算帳單不能計入個人支出。
+
+### 7-3 剩餘可花金額與每餐警告（`js/meal-budget.js`）
+
+**設定**（設定頁「🍱 每餐預算」，存在 `users/{uid}.mealSettings`）：每日餐數（整數 1～5，預設 3）、計算範圍（食品與飲料剩餘預算 / 全部剩餘生活費，預設食品與飲料）。
+
+**餐別**：記帳時選「食品與飲料」才會出現餐別（早餐 / 午餐 / 晚餐 / 點心，再點一次可取消），存在支出的 `mealType`（未選為空字串）。語音記帳說到「早餐、午餐、晚餐」時自動帶入，並在確認畫面可修改。
+
+**計算規則**（顯示時一律四捨五入到整數元）：
+1. 剩餘餐費 = 計算範圍內的本月預算 − 本月該範圍已花費（可為負數）
+2. 剩餘天數 = 本月最後一天 − 今天 + 1（含今天）
+3. 今日已記錄餐數 = 今天「食品與飲料」且 `mealType` 不為空的紀錄筆數
+4. 剩餘餐數 = max(0, 剩餘天數 × 每日餐數 − 今日已記錄餐數)
+5. 每餐可用金額 = 剩餘餐費 ÷ 剩餘餐數（剩餘餐數為 0 時不計算）
+
+例：剩餘餐費 1,200、剩 10 天、每日 3 餐、今天已記 1 餐 → 29 餐 → 每餐約 41 元。
+
+**平均每餐價格**：最近 30 天（含今天）`mealType` 不為空的紀錄金額取**中位數**（偶數筆取中間兩值平均，四捨五入）。**有效樣本少於 5 筆時**為空，顯示「資料不足，尚無法判斷」，也不顯示「低於平均」的警告。
+
+**警告**（依序判斷）：
+
+| 狀況 | 顯示 |
+|---|---|
+| 剩餘餐費 ≤ 0 | 紅色警告「本月餐費已用完」 |
+| 剩餘餐數為 0 且剩餘餐費 > 0 | 一般提示「今日餐數已完成，剩餘金額可於明日使用」（不是紅色） |
+| 平均每餐價格資料不足 | 「資料不足，尚無法判斷」（不警告） |
+| 每餐可用 < 平均每餐 | 紅色警告「目前每餐可用約 X 元，低於你的平均每餐 Y 元，建議留意」 |
+| 每餐可用 ≥ 平均每餐 | 一般資訊 |
+
+- 首頁「每餐可用金額」卡片顯示剩餘餐費、剩餘餐數、每餐可用金額；紅色警告會放在首頁最上方。
+- 本月沒有預算時不計算，提示先到設定頁設定月預算。
+
+### 7-4 願望清單與冷靜期（`js/wishlist.js`，首頁「願望清單」卡片進入）
+
+資料：`users/{uid}/wishlist/{wishId}`：`name`（必填、最多 30 字）、`price`（整數元 > 0）、`categoryId`、`cooldownHours`（24 或 72）、`addedAt`、`dueAt`（= `addedAt` + 冷靜期）、`status`。累計「已省下」存在 `users/{uid}.savedTotal`（整數元）。
+
+**狀態流程**：
+
+```
+新增 → cooling（冷靜中：不計入支出，只顯示倒數；可刪除，刪除不影響任何統計）
+         │ 時間到 dueAt（網頁開著時每 30 秒檢查一次，開啟網頁時也會檢查）
+         ▼
+        due（「還要買嗎？」）
+         ├─ 買了   → bought：新增一筆支出（source = "wish"、amount = price、wishId 參照）
+         │                    同一個願望只會建立一筆支出，重複操作不會重複計算
+         └─ 不買了 → dropped：savedTotal += price
+```
+
+- 冷靜期結束時，若網頁開著，會跳出提示，並在頁面上方顯示「『X』的冷靜期結束了，還要買嗎？」橫幅（沿用每日提醒的橫幅機制，不使用網頁推播）。
+- 首頁顯示「已省下 NT$ X」（來自 `savedTotal`），文字只陳述數字。
+
+### 7-5 月底總結（不變更）
+- 月報的圓餅圖、預算比較、超支分析、下月提醒的計算（`Report.compute`）**完全沒有修改**。
+- 已用同一份示範資料比對修改前後 3 個月份的 `Report.compute` 結果，內容逐字相同（見第 8-3 節第 14 項）。
+- 「已省下」只在月報最下方以獨立區塊顯示（不納入任何計算）；「剩餘餐費」不出現在月報。
+- 分帳計入的個人分攤（`source = "split"`）與願望清單「買了」的支出（`source = "wish"`）是真的個人支出，會和其他支出一樣列入月報。
+
+---
+
+## 8. 測試清單與自我檢查結果
+
+### 8-1 第一階段
 
 自我檢查環境：Chromium（Claude 內建瀏覽器）+ `python -m http.server`，**本機模式（未設定 Firebase）**，2026-11-29。
 
@@ -321,7 +475,7 @@ service cloud.firestore {
 | 14 | 載入示範資料可展示所有功能 | ✅ 通過（約 390 筆、3 個月份，可看到超支分析、上月比較、7 個徽章） |
 | 15 | 銀行連結頁顯示「即將推出」且無帳密欄位 | ✅ 通過（頁面內 input 數量為 0） |
 
-### 7-2 第二階段（語音 / 方案 / 載具 / 提醒）
+### 8-2 第二階段（語音 / 方案 / 載具 / 提醒）
 
 自我檢查環境同上，2026-12-01。內建瀏覽器無法對麥克風說話，語音部分以「模擬的 SpeechRecognition 物件」回傳辨識文字來測試整個流程；**請你再用真的麥克風在 Chrome 實測一次第 1 項**。
 
@@ -342,9 +496,35 @@ service cloud.firestore {
 | — | 375px 手機版所有頁面無水平捲動、按鈕高度 ≥ 44px | ✅ 通過（含語音、方案、室友分帳、統計發票清單） |
 | — | Firestore 同步新欄位（plan、reminderTime、invoiceNumber 查詢） | ⚠️ **未實測**：需要你的 Firebase 專案 |
 
+### 8-3 第三階段（打工時間 / 室友分帳 / 每餐預算 / 願望清單）
+
+自我檢查環境同上，2026-12-01，本機模式。
+
+| # | 驗收標準 | 結果 |
+|---|---|---|
+| 1 | 時薪 180、支出 65 元 → 約 22 分鐘 | ✅ 通過（明細顯示「約等於打工 22 分鐘」；時薪 0 時顯示「時薪必須大於 0」） |
+| 2 | A 付 900、B 付 300 平分 → 「C 轉 400 元給 A」「B 轉 100 元給 A」 | ✅ 通過（透過畫面建立群組與帳單） |
+| 3 | 自訂分攤合計不等於總額時無法儲存並提示 | ✅ 通過（顯示「尚未分配 10 元」與「分攤金額合計 90 元，與總額 100 元不符」，帳單數不變） |
+| 4 | 平分 100 元給三人 → 34、33、33，並說明餘數 | ✅ 通過 |
+| 5 | 餘額總和不為 0 時顯示錯誤 | ✅ 通過（加入一筆分攤不等於金額的壞資料後顯示錯誤，且不輸出任何結算建議） |
+| 6 | 剩餘 1,200、10 天、每日 3 餐、今天 1 餐 → 每餐約 41 元 | ✅ 通過 |
+| 7 | 平均 65 元時，每餐 41 元顯示紅色警告 | ✅ 通過（「目前每餐可用約 41 元，低於你的平均每餐 65 元，建議留意」，顯示在首頁最上方） |
+| 8 | 樣本少於 5 筆時不警告並顯示「資料不足」 | ✅ 通過 |
+| 9 | 剩餘餐費為負數時顯示「本月餐費已用完」紅色提示 | ✅ 通過 |
+| 10 | 冷靜期結束後顯示「還要買嗎？」 | ✅ 通過（願望清單頁、頁面上方橫幅與提示訊息） |
+| 11 | 「不買了」後已省下增加 | ✅ 通過（不買 2,000 元的外套 → 首頁「已省下 NT$ 2,000」） |
+| 12 | 「買了」後新增一筆支出且不重複計算 | ✅ 通過（新增 1 筆 source = wish；再次呼叫購買仍只有 1 筆） |
+| 13 | 刪除冷靜期內的願望不影響統計 | ✅ 通過（支出筆數與已省下金額不變） |
+| 14 | 月底總結的圓餅圖與超支分析與變更前一致 | ✅ 通過（同一份資料在修改前後的 `Report.compute` 結果逐字相同；新版示範資料也相同） |
+| 15 | 不存在付費 API、金流或銀行帳密欄位 | ✅ 通過（全專案搜尋，只剩 Firebase 佔位設定；沒有 password 欄位） |
+| — | 其他：分帳成員名字重複、移除仍有餘額的成員、計入個人支出只記自己的分攤 | ✅ 通過 |
+| — | 餐別：記帳頁只在食品與飲料顯示；語音「昨天晚餐一百二」自動帶入晚餐 | ✅ 通過 |
+| — | 375px 手機版所有頁面無水平捲動、按鈕高度 ≥ 44px | ✅ 通過（含室友分帳、願望清單、設定新卡片） |
+| — | Firestore 同步（分帳群組查詢、願望清單、新設定欄位）與新的安全規則 | ⚠️ **未實測**：需要你的 Firebase 專案 |
+
 ---
 
-## 8. 功能清單
+## 9. 功能清單
 
 ### 已完成
 - [x] 響應式單頁：手機底部導覽列 / 電腦左側 sidebar，最大寬度 1100px 置中
@@ -367,9 +547,13 @@ service cloud.firestore {
 - [x] 語音記帳：Web Speech API 辨識（zh-TW、一次一句）、三種按鈕狀態、規則解析金額 / 類別 / 日期 / 品項、確認畫面、取消不留資料
 - [x] 語音播報入帳結果與剩餘預算比例（中性語氣，可在設定關閉）、隱私說明、不支援時的提示
 - [x] 訂閱方案介面：三種方案設定物件、`hasFeature()`、付費牆（比較表 + 升級提示）、開發用測試方案切換
-- [x] 室友分帳「即將推出」頁（進階版功能，有閘門）
+- [x] 室友分帳（進階版，有閘門）：建立群組（至少 2 人、名字不重複）、新增 / 移除成員（有餘額時阻止）、平分（餘數依序加 1 元並說明）/ 自訂分攤（即時顯示未分配金額）、餘額、最少轉帳結算建議、標記已轉帳、只把自己的分攤計入個人支出
 - [x] 載具重複防護：`invoiceNumber` / `source` / `storeName` 欄位、發票號碼重複阻止、同日同金額同店家確認、CSV 匯入略過重複、已入帳發票清單
 - [x] 每日提醒：站內橫幅（可關閉）、使用者按鈕觸發的通知權限、到點通知（網頁開著時）、可在設定關閉
+- [x] 打工時間換算：時薪設定（> 0）、明細顯示「約等於打工 X 分鐘」/「約 X 小時 Y 分鐘」、未設定時隱藏
+- [x] 每餐預算：每日餐數 / 計算範圍設定、餐別標記（手動與語音）、剩餘餐費 / 剩餘餐數 / 每餐可用、30 天中位數平均每餐、資料不足判斷、紅色警告置於首頁上方
+- [x] 願望清單：24 / 72 小時冷靜期倒數、到期提醒「還要買嗎？」、買了（建立一筆支出，不重複）/ 不買了（累計已省下）、冷靜期內可刪除、首頁顯示已省下
+- [x] 月報計算不變，「已省下」以獨立區塊顯示
 
 ### 未完成 / 依規格不實作
 - [ ] Google 登入、自動分類、群體比較、AI API、真實銀行 API、App Store 設定（規格第九節要求本週不做）
@@ -377,13 +561,15 @@ service cloud.firestore {
 - [ ] 手機配對的端對端實測（需要你的 Firebase 專案）
 - [ ] 掃描發票 QR Code（預計用 jsQR，本週以手動輸入發票號碼替代）
 - [ ] 真實金流與方案升級（本週僅介面；`reportAdvanced`、`adFree` 只有設定，尚未對應功能）
-- [ ] 室友分帳的實際計算（本週只有說明頁）
+- [ ] 室友分帳的非管理員成員權限（成員登入、加入群組、各自決定是否計入個人支出）：本週只實作管理員操作
+- [ ] 室友分帳的帳單編輯（目前可刪除後重新新增）、刪除整個群組
+- [ ] 情境模板（開學季、考試週）、家長共享月總覽：依規格本次不做
 - [ ] Web Push（網頁關閉時的提醒），需要 Service Worker 與推播伺服器
 - [ ] 正式版移除「切換測試方案」（見第 6-2 節）
 
 ---
 
-## 9. 需要你手動處理的部分
+## 10. 需要你手動處理的部分
 
 1. **填入 Firebase 設定**：`js/firebase-config.js`（第 3-1 節）
 2. **啟用匿名登入**、**建立 Firestore**、**貼上安全規則**（第 3-2～3-4 節）
@@ -391,12 +577,14 @@ service cloud.firestore {
 4. 替換 `icons/categories/` 內的圖示（選擇性）
 5. **重新貼上第 3-4 節的安全規則**（第二階段新增了方案、提醒、發票欄位的檢查）
 6. 要在手機上用語音記帳或通知：部署到 **HTTPS** 網址，並把該網域加到 Firebase「已授權網域」
-7. 用真的麥克風在 Chrome / Edge 實測語音記帳（第 7-2 節第 1 項）
+7. 用真的麥克風在 Chrome / Edge 實測語音記帳（第 8-2 節第 1 項）
 8. 確定價格後，修改 `js/subscription.js` 中 `PLANS` 的 `price` 字串，並拿掉「價格待確認」
+9. **第三階段：再次重新貼上並發布第 3-4 節的安全規則**（新增 `splitGroups`、`bills`、`wishlist` 與時薪 / 每餐 / 已省下欄位的規則）。分帳群組以 `createdBy` 查詢，Firestore 會自動建立單一欄位索引，不需要手動建索引。
+10. 設好 Firebase 後，實際測一次分帳、願望清單的雲端同步（第 8-3 節最後一項）
 
 ---
 
-## 10. 已知限制
+## 11. 已知限制
 
 - **原始需求的第一、二節未包含在提供的訊息中**（訊息從「請確保每個 JS 檔案職責單一」開始），因此技術選擇採最簡單方案：原生 JavaScript + Firebase compat SDK（CDN），JS 檔案放在 `js/` 資料夾。
 - 規格中「備份 / CSV / 示範資料」都寫在 `backup.js`；為了符合「每個 JS 檔案職責單一」，拆成 `backup.js`、`csv-import.js`、`demo-data.js`。另外新增 `charts.js`、`settings.js` 等共用 / 組裝檔。
@@ -418,3 +606,11 @@ service cloud.firestore {
 - 「同日、同金額、同店家」檢查只在**手動新增**時進行；店家空白時以品項名稱比對。編輯既有紀錄時只檢查發票號碼。
 - 發票重複檢查以本機資料為主、雲端查詢為輔；兩台裝置在同一時間、離線狀態下輸入同一張發票，仍可能各自存入。
 - 提醒橫幅按 × 後只在這次開啟期間隱藏；通知每天最多一次，且只在網頁開著時才會發出。
+- **室友分帳**：
+  - 本週只有管理員（建立者）能操作，其他成員只是名字；「每位成員可選擇是否計入個人支出」目前只對代表你自己的成員（`linkedUid` = 你的 uid）有效。
+  - 結算採貪婪法，在少數特殊組合下轉帳筆數不保證是絕對最少（見第 7-2 節）。
+  - 配對的手機以 `createdBy` 查詢群組時，可能因安全規則對查詢的限制而讀不到群組（同步會略過分帳資料、不影響其他資料），建議在建立群組的電腦上操作分帳。
+  - 匯入 JSON 備份或載入示範資料時，分帳群組會保留目前的資料，不會被覆蓋或刪除。
+- **每餐預算**：「今日已記錄餐數」只看今天、有標記餐別的食品與飲料紀錄；沒有標記餐別的紀錄不算一餐，也不列入平均每餐價格。計算範圍為「全部剩餘生活費」時，剩餘餐費包含所有類別的支出。
+- **願望清單**：冷靜期到期是在網頁開著時檢查（每 30 秒）或下次開啟網頁時才更新狀態；「買了」的支出日期為按下按鈕的當天。「已省下」為累計金額，不分月份。
+- **打工時間換算**只顯示在有列出明細的地方（首頁今日摘要 / 最近紀錄、統計頁類別明細）。

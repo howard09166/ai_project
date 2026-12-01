@@ -33,10 +33,18 @@
         <button type="button" class="btn btn-sm" data-nav="expense">記一筆</button>
         <button type="button" id="reminder-dismiss" class="icon-btn" aria-label="關閉提醒">×</button>
       </div>
+      <!-- 願望清單冷靜期結束提醒（reminder.js + wishlist.js） -->
+      <div id="wish-banner" class="reminder-banner" role="status" hidden>
+        <span id="wish-banner-text" class="reminder-text"></span>
+        <button type="button" class="btn btn-sm" data-nav="wishlist">查看</button>
+        <button type="button" id="wish-banner-dismiss" class="icon-btn" aria-label="關閉提醒">×</button>
+      </div>
 
       <main class="content">
         <!-- ===== 首頁 ===== -->
         <section id="page-home" class="page" data-title="首頁" hidden>
+          <!-- 每餐預算的紅色警告放在首頁最上方（meal-budget.js） -->
+          <p id="home-meal-alert" class="alert-danger home-alert" role="alert" hidden></p>
           <div class="grid grid-3">
             <article class="card card-highlight" id="home-budget"></article>
             <article class="card" id="home-today"></article>
@@ -44,6 +52,8 @@
             <article class="card" id="home-recent"></article>
             <article class="card" id="home-categories"></article>
             <article class="card" id="home-achievements"></article>
+            <article class="card" id="home-meal"></article>
+            <article class="card" id="home-wish"></article>
           </div>
         </section>
 
@@ -88,6 +98,17 @@
               <div id="item-chips" class="chips"></div>
               <input id="item-input" data-field="itemName" class="input" type="text" placeholder="先選類別，或直接輸入品項（例如：手搖飲）" autocomplete="off">
               <p class="field-error" data-error-for="itemName"></p>
+
+              <div id="meal-row" hidden>
+                <div class="label" id="meal-label">餐別（選填，再點一次可取消）</div>
+                <div id="meal-chips" class="chips" role="radiogroup" aria-labelledby="meal-label">
+                  <button type="button" class="chip" role="radio" aria-checked="false" data-meal="breakfast">早餐</button>
+                  <button type="button" class="chip" role="radio" aria-checked="false" data-meal="lunch">午餐</button>
+                  <button type="button" class="chip" role="radio" aria-checked="false" data-meal="dinner">晚餐</button>
+                  <button type="button" class="chip" role="radio" aria-checked="false" data-meal="snack">點心</button>
+                </div>
+                <p class="field-error" data-error-for="mealType"></p>
+              </div>
 
               <div class="form-row">
                 <div class="form-field">
@@ -180,6 +201,17 @@
                     <label for="voice-item" class="label">品項</label>
                     <input id="voice-item" data-field="itemName" class="input" type="text" autocomplete="off" placeholder="例如 午餐">
                     <p class="field-error" data-error-for="itemName"></p>
+                  </div>
+                  <div class="form-field" id="voice-meal-field" hidden>
+                    <label for="voice-meal" class="label">餐別（選填）</label>
+                    <select id="voice-meal" data-field="mealType" class="input">
+                      <option value="">不標記</option>
+                      <option value="breakfast">早餐</option>
+                      <option value="lunch">午餐</option>
+                      <option value="dinner">晚餐</option>
+                      <option value="snack">點心</option>
+                    </select>
+                    <p class="field-error" data-error-for="mealType"></p>
                   </div>
                 </div>
                 <div class="btn-row">
@@ -297,6 +329,39 @@
               <p id="voice-announce-hint" class="muted small"></p>
             </article>
 
+            <article class="card" id="wage-card">
+              <h2>💼 打工時間換算</h2>
+              <p class="muted small">設定時薪後，每筆支出的明細會顯示「約等於打工幾分鐘」。不設定就不顯示。</p>
+              <label for="wage-input" class="label">時薪（NT$）</label>
+              <div class="input-with-btn">
+                <input id="wage-input" data-field="hourlyWage" class="input" type="text" inputmode="decimal" placeholder="例如 190" autocomplete="off">
+                <button type="button" id="wage-save" class="btn btn-primary">儲存</button>
+              </div>
+              <p class="field-error" data-error-for="hourlyWage"></p>
+              <p id="wage-status" class="muted small"></p>
+              <button type="button" id="wage-clear" class="btn btn-text" hidden>清除時薪（不顯示換算）</button>
+            </article>
+
+            <article class="card" id="meal-card">
+              <h2>🍱 每餐預算</h2>
+              <p class="muted small">首頁會依這裡的設定算出「每餐可用金額」，並和你最近 30 天的平均每餐價格比較。</p>
+              <div class="form-row">
+                <div class="form-field">
+                  <label for="meals-per-day" class="label">每日餐數（1～5）</label>
+                  <input id="meals-per-day" data-field="mealsPerDay" class="input" type="number" inputmode="numeric" min="1" max="5" step="1" value="3">
+                  <p class="field-error" data-error-for="mealsPerDay"></p>
+                </div>
+                <div class="form-field">
+                  <label for="meal-scope" class="label">計算範圍</label>
+                  <select id="meal-scope" class="input">
+                    <option value="food">食品與飲料剩餘預算</option>
+                    <option value="all">全部剩餘生活費</option>
+                  </select>
+                </div>
+              </div>
+              <div class="btn-row"><button type="button" id="meal-save" class="btn btn-primary">儲存</button></div>
+            </article>
+
             <article class="card" id="pairing-card">
               <h2>📱 用手機記帳</h2>
               <p class="muted">在電腦上產生 QR Code，用手機掃描後即可共用同一份記帳資料。配對碼 5 分鐘內有效，且只能使用一次。</p>
@@ -358,6 +423,46 @@
         <!-- ===== 室友分帳（進階版，佔位頁） ===== -->
         <section id="page-roommate" class="page" data-title="室友分帳" data-nav-parent="settings" hidden></section>
 
+        <!-- ===== 願望清單（wishlist.js） ===== -->
+        <section id="page-wishlist" class="page" data-title="願望清單" data-nav-parent="home" hidden>
+          <div class="grid grid-2">
+            <article class="card">
+              <h2>新增願望</h2>
+              <p id="wish-saved" class="saved-line"></p>
+              <p class="muted small">想買的東西先放進來，等冷靜期過了再決定。冷靜中的願望不會算進支出。</p>
+              <form id="wish-form" novalidate>
+                <label for="wish-name" class="label">品名</label>
+                <input id="wish-name" data-field="name" class="input" type="text" maxlength="30" placeholder="例如：藍牙耳機" autocomplete="off">
+                <p class="field-error" data-error-for="name"></p>
+                <div class="form-row">
+                  <div class="form-field">
+                    <label for="wish-price" class="label">金額（整數元）</label>
+                    <input id="wish-price" data-field="price" class="input" type="text" inputmode="numeric" placeholder="例如 1290" autocomplete="off">
+                    <p class="field-error" data-error-for="price"></p>
+                  </div>
+                  <div class="form-field">
+                    <label for="wish-category" class="label">類別</label>
+                    <select id="wish-category" data-field="categoryId" class="input"></select>
+                    <p class="field-error" data-error-for="categoryId"></p>
+                  </div>
+                </div>
+                <div class="label">冷靜期</div>
+                <div class="segmented" role="group" aria-label="冷靜期">
+                  <button type="button" class="seg-btn" data-cooldown="24">24 小時</button>
+                  <button type="button" class="seg-btn" data-cooldown="72">72 小時</button>
+                </div>
+                <p class="field-error" data-error-for="cooldownHours"></p>
+                <div class="btn-row">
+                  <button type="submit" class="btn btn-primary">加入願望清單</button>
+                </div>
+              </form>
+            </article>
+            <article class="card" id="wish-due" hidden></article>
+            <article class="card" id="wish-cooling"></article>
+            <article class="card" id="wish-history"></article>
+          </div>
+        </section>
+
         <!-- ===== 付費牆 / 方案比較 ===== -->
         <section id="page-paywall" class="page" data-title="方案" data-nav-parent="settings" hidden></section>
       </main>
@@ -392,6 +497,8 @@
   <script src="js/nav.js"></script>              <!-- 頁面切換 -->
   <script src="js/subscription.js"></script>     <!-- 訂閱方案、功能開關、付費牆 -->
   <script src="js/budget.js"></script>           <!-- 月預算計算與設定表單 -->
+  <script src="js/meal-budget.js"></script>      <!-- 每餐可用金額、平均每餐價格、每餐警告 -->
+  <script src="js/work-equivalent.js"></script>  <!-- 打工時間換算 -->
   <script src="js/expense.js"></script>          <!-- 快速記帳、編輯、刪除 -->
   <script src="js/voice.js"></script>            <!-- 語音記帳：辨識、規則解析、確認、播報 -->
   <script src="js/reminder.js"></script>         <!-- 每日記帳提醒（站內橫幅 + 瀏覽器通知） -->
@@ -402,7 +509,9 @@
   <script src="js/share.js"></script>            <!-- 分享卡片 -->
   <script src="js/pairing.js"></script>          <!-- QR Code 手機配對 -->
   <script src="js/bank.js"></script>             <!-- 銀行連結（即將推出頁） -->
-  <script src="js/roommate.js"></script>         <!-- 室友分帳（進階版佔位頁） -->
+  <script src="js/split-settle.js"></script>     <!-- 室友分帳：平分、餘額、最少轉帳結算（純計算） -->
+  <script src="js/split.js"></script>            <!-- 室友分帳頁面（進階版功能） -->
+  <script src="js/wishlist.js"></script>         <!-- 願望清單與冷靜期 -->
   <script src="js/csv-import.js"></script>       <!-- CSV 對帳單匯入 -->
   <script src="js/backup.js"></script>           <!-- JSON 備份匯出 / 匯入 -->
   <script src="js/demo-data.js"></script>        <!-- 示範資料產生 -->
