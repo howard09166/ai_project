@@ -14,6 +14,7 @@ const CsvImport = (() => {
     date: ['日期', '交易日期', '交易日', '記帳日', 'date', '日期時間'],
     amount: ['金額', '支出', '支出金額', '提款', '交易金額', 'amount', '消費金額'],
     desc: ['說明', '摘要', '描述', '備註', '交易說明', '明細', 'description', 'memo', '商家'],
+    invoice: ['發票號碼', '發票', 'invoice'], // 選填欄位
   };
   let rows = []; // 解析後的資料
 
@@ -90,7 +91,18 @@ const CsvImport = (() => {
       return;
     }
     rows = dataRows.map((cells, i) => toRow(cells, mapping, i + (mapping.hasHeader ? 2 : 1)));
+    markDuplicateInvoices();
     renderPreview();
+  }
+
+  /** 發票號碼已入帳（或同一檔案內重複）的列，標示為有問題並略過 */
+  function markDuplicateInvoices() {
+    const candidates = rows.filter((r) => !r.errors.length);
+    const { rejected } = InvoiceDedupe.filterBatch(candidates);
+    rejected.forEach(({ record, reason }) => {
+      record.errors.push(reason);
+      record.include = false;
+    });
   }
 
   /** 解析 CSV 文字（處理引號、跳脫引號、CRLF）。自動判斷分隔符號 */
@@ -121,12 +133,15 @@ const CsvImport = (() => {
   function detectColumns(header) {
     const norm = header.map((h) => h.trim().toLowerCase());
     const find = (aliases) => norm.findIndex((h) => aliases.some((a) => h === a.toLowerCase() || h.includes(a.toLowerCase())));
-    const idx = { date: find(HEADER_ALIASES.date), amount: find(HEADER_ALIASES.amount), desc: find(HEADER_ALIASES.desc) };
+    const idx = {
+      date: find(HEADER_ALIASES.date), amount: find(HEADER_ALIASES.amount),
+      desc: find(HEADER_ALIASES.desc), invoice: find(HEADER_ALIASES.invoice),
+    };
     const matched = Object.values(idx).filter((v) => v >= 0).length;
     if (matched === 0) {
       // 沒有標題列：預設依序為 日期、金額、說明
       if (header.length < 2) return { error: '找不到欄位：每一列至少需要「日期、金額」兩個欄位，並以逗號分隔' };
-      return { hasHeader: false, date: 0, amount: 1, desc: header.length > 2 ? 2 : -1 };
+      return { hasHeader: false, date: 0, amount: 1, desc: header.length > 2 ? 2 : -1, invoice: -1 };
     }
     const missing = [];
     if (idx.date < 0) missing.push('日期');
@@ -164,13 +179,16 @@ const CsvImport = (() => {
     const amt = parseAmountCell(amountRaw);
     if (amt.value === null) errors.push(`金額「${amountRaw}」不是數字`);
     const itemName = Array.from(desc || '匯入項目').slice(0, 30).join('');
+    const invoiceNumber = map.invoice >= 0 ? Utils.normalizeInvoice(cells[map.invoice]) : '';
     const row = {
-      lineNo, date, amount: amt.value, negative: amt.negative, desc, itemName,
+      lineNo, date, amount: amt.value, negative: amt.negative, desc, itemName, invoiceNumber,
       note: Array.from(desc).slice(0, 100).join(''),
       categoryId: '', include: true, errors,
     };
     if (!errors.length) {
-      const v = Validation.expense({ amount: String(row.amount), date: row.date, categoryId: 'other', itemName: row.itemName, note: row.note });
+      const v = Validation.expense({
+        amount: String(row.amount), date: row.date, categoryId: 'other', itemName: row.itemName, note: row.note, invoiceNumber,
+      });
       Object.values(v.errors).forEach((msg) => errors.push(msg));
     }
     row.include = errors.length === 0;
@@ -202,7 +220,7 @@ const CsvImport = (() => {
               <td>${r.lineNo}</td>
               <td>${esc(r.date || '—')}</td>
               <td class="num">${r.amount !== null ? Utils.formatMoney(r.amount) : '—'}</td>
-              <td>${esc(r.itemName)}${r.errors.length ? `<div class="small">⚠ ${esc(r.errors.join('；'))}</div>` : ''}</td>
+              <td>${esc(r.itemName)}${r.invoiceNumber ? `<div class="small muted mono">發票 ${esc(r.invoiceNumber)}</div>` : ''}${r.errors.length ? `<div class="small">⚠ ${esc(r.errors.join('；'))}</div>` : ''}</td>
               <td>${r.errors.length ? '' : `<select class="input input-sm" data-row="${i}" data-role="cat" aria-label="第 ${r.lineNo} 列類別">${categoryOptions(r.categoryId)}</select>`}</td>
             </tr>`).join('')}</tbody>
         </table>
@@ -250,12 +268,20 @@ const CsvImport = (() => {
       return;
     }
     UI.withButtonLoading(btn, async () => {
-      Store.addExpenses(chosen.map((r) => ({
+      // 入帳前再檢查一次發票重複（預覽期間可能已從其他入口記過）
+      const { accepted, rejected } = InvoiceDedupe.filterBatch(chosen.map((r) => ({
         date: r.date, amount: r.amount, categoryId: r.categoryId,
-        itemName: r.itemName, note: r.note, paymentMethod: null,
+        itemName: r.itemName, note: r.note, storeName: '',
+        invoiceNumber: r.invoiceNumber || '', source: 'import', paymentMethod: null,
       })));
+      if (accepted.length) Store.addExpenses(accepted);
       reset();
-      UI.toast(`已匯入 ${chosen.length} 筆紀錄`, 'success');
+      if (rejected.length) {
+        UI.info('部分資料未匯入', `<p>已匯入 ${accepted.length} 筆。另有 ${rejected.length} 筆因發票號碼重複而略過：</p>
+          <ul>${rejected.map(({ record, reason }) => `<li>${esc(record.itemName)}（${esc(record.invoiceNumber)}）：${esc(reason)}</li>`).join('')}</ul>`);
+      } else {
+        UI.toast(`已匯入 ${accepted.length} 筆紀錄`, 'success');
+      }
     }, '匯入中…');
   }
 

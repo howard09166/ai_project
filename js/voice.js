@@ -1,0 +1,533 @@
+/**
+ * voice.js
+ * 職責：語音記帳 —— 語音辨識（Web Speech API）、文字解析（規則方式）、確認畫面、
+ * 入帳後的語音播報（Web Speech Synthesis API）與消費力判斷。
+ *
+ * ⚠️ 不呼叫任何付費 API 或 AI 模型：
+ *   - 辨識只用瀏覽器內建的 SpeechRecognition / webkitSpeechRecognition。
+ *   - 解析只用正規表示式與關鍵字對應；判斷不出來的欄位一律留空，由使用者補填，不猜測。
+ *   - 解析結果一定先顯示在確認畫面，使用者按「確認入帳」後才寫入資料（Firestore）。
+ */
+const Voice = (() => {
+  const $ = (id) => document.getElementById(id);
+  const esc = Utils.escapeHtml;
+  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition || null;
+
+  /* =========================================================
+     一、文字解析（規則方式）
+     ========================================================= */
+
+  /** 類別關鍵字（比對時取「最長」的關鍵字，例如「飯店」優先於「飯」） */
+  const KEYWORDS = {
+    food_drink: ['早餐', '午餐', '晚餐', '宵夜', '消夜', '早午餐', '下午茶', '點心', '咖啡', '拿鐵', '飲料', '手搖', '手搖飲',
+      '珍奶', '奶茶', '紅茶', '綠茶', '果汁', '便當', '自助餐', '學餐', '麵', '拉麵', '飯', '炒飯', '滷肉飯', '火鍋', '雞排',
+      '鹹酥雞', '滷味', '小吃', '水餃', '餐', '三明治', '蛋餅', '漢堡', '吐司', '豆漿', '牛肉麵', '披薩', '壽司', '麥當勞', '肯德基', '摩斯', '星巴克', '路易莎', 'uber eats', 'foodpanda', '外送'],
+    transport: ['捷運', '公車', '客運', '計程車', '小黃', 'uber', '高鐵', '火車', '台鐵', 'youbike', '腳踏車', '悠遊卡', '車資', '車費'],
+    entertainment: ['電影', '遊戲', '電玩', 'ktv', '唱歌', '演唱會', '展覽', '桌遊', '密室', '漫畫', '聚會', '夜唱', '遊樂園'],
+    shopping: ['衣服', '褲子', '外套', '鞋子', '鞋', '包包', '網購', '蝦皮', '耳機', '手機殼', '充電線', '筆電', '3c'],
+    family: ['孝親', '孝親費', '家用', '家人', '爸媽'],
+    bills: ['房租', '水費', '電費', '水電', '水電費', '電話費', '電信', '電信費', '手機費', '網路費', '瓦斯', '管理費', '帳單'],
+    car: ['加油', '油錢', '停車', '停車費', '保養', '機車', '汽車', '洗車', '罰單'],
+    travel: ['機票', '住宿', '飯店', '旅館', '民宿', '旅遊', '旅行', '門票', '行李'],
+    personal: ['剪髮', '剪頭髮', '理髮', '美髮', '保養品', '化妝品', '洗髮精', '洗面乳', '牙刷'],
+    health: ['看醫生', '看診', '掛號', '診所', '醫院', '藥', '藥局', '維他命', '保健食品', '牙醫'],
+    education: ['課本', '書', '買書', '文具', '影印', '列印', '補習', '學費', '課程', '講義', '原文書'],
+    grocery: ['超市', '全聯', '家樂福', '好市多', '量販', '衛生紙', '洗衣精', '日用品', '雜貨', '採買'],
+    gift: ['禮物', '紅包', '請客', '送禮', '生日禮物'],
+    sports: ['健身', '健身房', '羽球', '籃球', '游泳', '運動', '瑜珈', '球場'],
+    work: ['打工', '實習', '制服', '工作用品'],
+    subscription: ['訂閱', 'netflix', 'spotify', 'youtube', 'icloud', '雲端空間', '會員費'],
+    donation: ['捐款', '捐錢', '奉獻', '公益'],
+  };
+
+  const CN_DIGITS = { 零: 0, 〇: 0, 一: 1, 二: 2, 兩: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+  const CN_UNITS = { 十: 10, 百: 100, 千: 1000 };
+  const NUMBER_RE = /\d+(?:\.\d{1,2})?|[零〇一二兩三四五六七八九十百千萬]+/g;
+  const CURRENCY_RE = /^\s*(?:塊錢|元整|元|塊|圓|塊錢|dollars?|nt)/i;
+  // 數字後面接這些量詞時，代表數量而不是金額（例如「兩杯」「一個」）
+  const MEASURE_RE = /^\s*(?:杯|個|份|張|次|本|件|顆|碗|瓶|包|支|條|盒|雙|台|位|人|天|點|號|月|年|日|分|小時|樣|罐|串|片|趟|站|公里|折)/;
+  const DATE_WORDS = [
+    { re: /今天|今日/g, offset: 0 },
+    { re: /昨天|昨日/g, offset: -1 },
+    { re: /前天/g, offset: -2 },
+  ];
+  // 句首 / 句尾常見的贅字（只在開頭、結尾移除，避免誤刪品項中的字）
+  const LEADING = ['幫我記', '記一筆', '幫我', '我今天', '我剛剛', '我', '剛剛', '剛才', '總共', '一共', '花了', '花', '付了', '付',
+    '買了', '買', '吃了', '吃', '喝了', '喝', '搭了', '搭', '坐了', '坐', '去了', '去', '看了', '看', '用了', '用', '了', '的'];
+  const TRAILING = ['總共', '一共', '大概', '左右', '差不多', '花了', '付了', '元整', '塊錢', '元', '塊', '錢', '了', '的',
+    '喔', '啊', '吧', '耶', '呢', '囉'];
+
+  /** 中文數字轉數字：一百二 → 120、兩百三十 → 230、一千五 → 1500、一萬二 → 12000、一百零五 → 105 */
+  function chineseToNumber(str) {
+    const s = String(str);
+    if (!/^[零〇一二兩三四五六七八九十百千萬]+$/.test(s)) return NaN;
+    // 沒有單位字、只有數字（例如「一二零」）：逐字讀
+    if (!/[十百千萬]/.test(s)) return Number([...s].map((c) => CN_DIGITS[c]).join(''));
+
+    const parseSection = (part, defaultUnitForTail) => {
+      let total = 0;
+      let num = 0;
+      let lastUnit = 0;
+      let zero = false;
+      for (const ch of part) {
+        if (ch in CN_DIGITS) {
+          if (CN_DIGITS[ch] === 0) zero = true;
+          num = CN_DIGITS[ch];
+        } else if (ch in CN_UNITS) {
+          const u = CN_UNITS[ch];
+          total += (num || (u === 10 ? 1 : 0)) * u; // 「十五」的十前面沒有數字，視為一十
+          num = 0;
+          lastUnit = u;
+          zero = false;
+        } else {
+          return NaN;
+        }
+      }
+      if (num) {
+        // 口語省略：「一百二」= 一百二十、「一千五」= 一千五百；有「零」時不省略（一百零五）
+        if (lastUnit >= 100 && !zero) total += num * (lastUnit / 10);
+        else if (!lastUnit && defaultUnitForTail) total += num * defaultUnitForTail;
+        else total += num;
+      }
+      return total;
+    };
+
+    const parts = s.split('萬');
+    if (parts.length > 2) return NaN;
+    if (parts.length === 2) {
+      const high = parts[0] ? parseSection(parts[0]) : 1;
+      // 「一萬二」= 一萬二千
+      const low = parts[1] ? parseSection(parts[1], 1000) : 0;
+      return high * 10000 + low;
+    }
+    return parseSection(s);
+  }
+
+  function normalizeText(text) {
+    return String(text ?? '')
+      .replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0))
+      .replace(/(\d),(?=\d{3})/g, '$1')
+      .replace(/[$＄]|NT\$|新台幣|台幣/gi, '')
+      .trim();
+  }
+
+  /** 找出金額：回傳 { value, start, end }，找不到時回傳 null（不猜測） */
+  function findAmount(text) {
+    const candidates = [];
+    let m;
+    NUMBER_RE.lastIndex = 0;
+    while ((m = NUMBER_RE.exec(text))) {
+      const raw = m[0];
+      const start = m.index;
+      let end = start + raw.length;
+      const after = text.slice(end);
+      const before = text.slice(0, start);
+      if (MEASURE_RE.test(after) || /第\s*$/.test(before)) continue;
+      const isArabic = /^\d/.test(raw);
+      const value = isArabic ? Number(raw) : chineseToNumber(raw);
+      if (!isFinite(value) || value <= 0) continue;
+      const unit = after.match(CURRENCY_RE);
+      if (unit) end += unit[0].length;
+      const atEnd = /^[\s，。,.!！?？喔啊吧耶呢囉了]*$/.test(text.slice(end));
+      const strongChinese = !isArabic && (/[十百千萬]/.test(raw) || raw.length >= 2);
+      // 單一個中文數字、後面沒有「元」也不在句尾（例如「三明治」的三）：不當成金額
+      if (!isArabic && !strongChinese && !unit && !atEnd) continue;
+      const score = (unit ? 3 : 0) + (atEnd ? 2 : 0) + (isArabic || strongChinese ? 1 : 0);
+      candidates.push({ value, start, end, score });
+    }
+    if (!candidates.length) return null;
+    candidates.sort((a, b) => b.score - a.score || b.start - a.start);
+    const best = candidates[0];
+    return { ...best, value: Utils.round2(best.value) };
+  }
+
+  /** 找出類別：取最長的關鍵字；最長的關鍵字分屬不同類別時視為無法判斷 */
+  function findCategory(text) {
+    const lower = text.toLowerCase();
+    const matches = [];
+    Object.entries(KEYWORDS).forEach(([categoryId, words]) => {
+      words.forEach((w) => {
+        const idx = lower.indexOf(w.toLowerCase());
+        if (idx >= 0) matches.push({ categoryId, word: text.substr(idx, w.length), length: w.length, idx, isName: false });
+      });
+    });
+    // 直接說出類別名稱（例如「娛樂」「交通」）也算
+    Categories.all().forEach((c) => {
+      if (c.name.length < 2) return; // 「車」太短，容易誤判
+      const idx = text.indexOf(c.name);
+      if (idx >= 0) matches.push({ categoryId: c.id, word: c.name, length: c.name.length, idx, isName: true });
+    });
+    if (!matches.length) return null;
+    const maxLen = Math.max(...matches.map((x) => x.length));
+    const top = matches.filter((x) => x.length === maxLen);
+    if (new Set(top.map((x) => x.categoryId)).size > 1) return null;
+    const best = top.sort((a, b) => a.idx - b.idx)[0];
+    const keyword = matches.filter((x) => x.categoryId === best.categoryId && !x.isName).sort((a, b) => b.length - a.length)[0];
+    return {
+      categoryId: best.categoryId,
+      keyword: keyword ? keyword.word : '',
+      names: matches.filter((x) => x.isName).map((x) => x.word),
+    };
+  }
+
+  function stripEdges(s) {
+    let out = s.replace(/[\s，。,.!！?？、]+/g, ' ').trim();
+    let changed = true;
+    while (changed && out) {
+      changed = false;
+      for (const w of LEADING) {
+        if (out.startsWith(w) && out.length > w.length) { out = out.slice(w.length).trim(); changed = true; break; }
+      }
+      for (const w of TRAILING) {
+        if (out.endsWith(w) && out.length > w.length) { out = out.slice(0, -w.length).trim(); changed = true; break; }
+      }
+    }
+    return out.replace(/\s+/g, ' ').trim();
+  }
+
+  /**
+   * 解析一句話。無法判斷的欄位留空。
+   * @returns {{ date: string, amount: number|null, categoryId: string, itemName: string, missing: string[] }}
+   */
+  function parse(input) {
+    let text = normalizeText(input);
+    // 日期：今天 / 昨天 / 前天；沒提到就是今天
+    let date = Utils.today();
+    DATE_WORDS.forEach(({ re, offset }) => {
+      if (re.test(text)) date = Utils.addDays(Utils.today(), offset);
+      re.lastIndex = 0;
+      text = text.replace(re, ' ');
+    });
+
+    const amount = findAmount(text);
+    let rest = amount ? `${text.slice(0, amount.start)} ${text.slice(amount.end)}` : text;
+
+    const cat = findCategory(rest);
+    if (cat) cat.names.forEach((n) => { rest = rest.split(n).join(' '); }); // 移除類別名稱
+    let itemName = stripEdges(rest);
+    if (LEADING.includes(itemName) || TRAILING.includes(itemName)) itemName = '';
+    if (!itemName && cat && cat.keyword) itemName = cat.keyword;
+    itemName = Array.from(itemName).slice(0, 30).join('');
+
+    const result = {
+      date,
+      amount: amount ? amount.value : null,
+      categoryId: cat ? cat.categoryId : '',
+      itemName,
+    };
+    result.missing = ['amount', 'categoryId', 'itemName'].filter((k) => result[k] === null || result[k] === '');
+    return result;
+  }
+
+  /* =========================================================
+     二、語音播報與消費力判斷
+     ========================================================= */
+  function canSpeak() { return 'speechSynthesis' in window && typeof SpeechSynthesisUtterance === 'function'; }
+
+  function speak(text) {
+    if (!canSpeak()) return;
+    try {
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = 'zh-TW';
+      const voices = window.speechSynthesis.getVoices();
+      const voice = voices.find((v) => /zh[-_]TW/i.test(v.lang)) || voices.find((v) => /^zh/i.test(v.lang));
+      if (voice) u.voice = voice;
+      window.speechSynthesis.speak(u);
+    } catch (err) {
+      console.warn('語音播報失敗', err);
+    }
+  }
+
+  const fmtNum = (n) => Math.round(n).toLocaleString('zh-TW');
+
+  /**
+   * 入帳後的結果說明（語氣保持中性，只陳述數字）。
+   * 消費力判斷：這筆金額 ÷ 記帳前該類別的剩餘預算。
+   */
+  function buildAnnouncement(record) {
+    const c = Categories.get(record.categoryId);
+    const month = Utils.monthOf(record.date);
+    const label = month === Utils.currentMonth() ? '本月' : `${Number(month.slice(5))} 月`;
+    const s = Budget.categoryStatus(month, record.categoryId);
+    let text = `已記錄${record.itemName} ${fmtNum(record.amount)} 元`;
+    if (!s.hasBudget) return `${text}。${label}${c.name}尚未設定預算。`;
+
+    const before = s.remaining + record.amount; // 記這筆之前的剩餘預算
+    if (s.remaining >= 0) {
+      const ratio = before > 0 ? record.amount / before : 0;
+      text += `，${label}${c.name}剩餘預算約 ${fmtNum(s.remaining)} 元。`;
+      text += ratio < 0.01 ? '這筆不到記帳前剩餘預算的 1%' : `這筆約佔記帳前剩餘預算的 ${Math.round(ratio * 100)}%`;
+      if (ratio >= 0.3) text += '，比例較高，可以留意接下來的支出';
+      return `${text}。`;
+    }
+    if (before > 0) return `${text}，${label}${c.name}預算已用完，目前超出約 ${fmtNum(-s.remaining)} 元。`;
+    return `${text}，${label}${c.name}目前超出預算約 ${fmtNum(-s.remaining)} 元。`;
+  }
+
+  /* =========================================================
+     三、語音辨識與畫面
+     ========================================================= */
+  let recognition = null;
+  let micState = 'idle'; // idle | listening | processing
+  let gotResult = false;
+  let hadError = false;
+  let inputMode = 'voice'; // 目前確認畫面的資料來自 voice（說的）或 text（打字的）
+  let confirming = false;
+  let saving = false;
+
+  const MIC_LABELS = {
+    idle: '按一下開始說話',
+    listening: '聆聽中…（說完會自動停止，或再按一下）',
+    processing: '處理中…',
+  };
+
+  const ERROR_MESSAGES = {
+    'not-allowed': '麥克風權限被拒絕。請在瀏覽器網址列左側的網站設定中允許使用麥克風，或改用下方的文字輸入。',
+    'service-not-allowed': '瀏覽器不允許使用語音辨識服務。請確認網址為 HTTPS，或改用下方的文字輸入。',
+    'no-speech': '沒有聽到聲音，請再按一次並靠近麥克風說話。',
+    'audio-capture': '找不到麥克風，請確認裝置已連接麥克風。',
+    network: '語音辨識需要網路連線，請確認網路後再試，或改用下方的文字輸入。',
+    'language-not-supported': '這個瀏覽器不支援中文（台灣）語音辨識，請改用下方的文字輸入。',
+  };
+
+  function isSupported() { return Boolean(Recognition); }
+
+  function setMicState(state) {
+    micState = state;
+    const btn = $('voice-mic');
+    btn.dataset.state = state;
+    btn.setAttribute('aria-pressed', String(state === 'listening'));
+    $('voice-mic-label').textContent = MIC_LABELS[state];
+    btn.disabled = state === 'processing';
+  }
+
+  function setStatus(text, type = '') {
+    const el = $('voice-status');
+    el.textContent = text || '';
+    el.className = `voice-status${type ? ` voice-status-${type}` : ''}`;
+  }
+
+  function renderSupport() {
+    const box = $('voice-unsupported');
+    if (!isSupported()) {
+      box.textContent = '此瀏覽器不支援語音輸入，請使用 Chrome 或 Edge，或改用手動輸入。';
+      box.hidden = false;
+      $('voice-mic').hidden = true;
+      return;
+    }
+    if (!window.isSecureContext) {
+      box.textContent = '語音輸入只能在 HTTPS 或 localhost 網址下使用。目前的網址不符合，請改用手動輸入。';
+      box.hidden = false;
+      $('voice-mic').hidden = true;
+      return;
+    }
+    box.hidden = true;
+    $('voice-mic').hidden = false;
+  }
+
+  function renderQuota() {
+    const q = Subscription.voiceQuota();
+    $('voice-quota').textContent = q.unlimited
+      ? `目前方案：${Subscription.getPlan().name}，語音記帳不限次數`
+      : `免費版：今天已語音記帳 ${q.used} / ${q.limit} 筆`;
+  }
+
+  function startListening() {
+    if (micState === 'listening') { recognition && recognition.stop(); return; }
+    if (micState !== 'idle' || confirming) return;
+    if (!isSupported() || !window.isSecureContext) { renderSupport(); return; }
+    if (Subscription.voiceQuota().remaining <= 0) { Subscription.openPaywall('voiceUnlimited'); return; }
+
+    gotResult = false;
+    hadError = false;
+    setStatus('');
+    $('voice-result').hidden = true;
+    recognition = new Recognition();
+    recognition.lang = 'zh-TW';
+    recognition.continuous = false;      // 每次只辨識一句話
+    recognition.interimResults = false;
+    recognition.maxAlternatives = 1;
+    recognition.onstart = () => setMicState('listening');
+    recognition.onaudioend = () => { if (!gotResult && !hadError) setMicState('processing'); };
+    recognition.onresult = (e) => {
+      gotResult = true;
+      setMicState('processing');
+      const transcript = e.results && e.results[0] && e.results[0][0] ? e.results[0][0].transcript : '';
+      if (!transcript.trim()) {
+        setStatus('沒有辨識到內容，請再試一次或改用文字輸入。', 'warn');
+        return;
+      }
+      showConfirm(transcript, 'voice');
+    };
+    recognition.onerror = (e) => {
+      hadError = true;
+      if (e.error === 'aborted') return;
+      setStatus(ERROR_MESSAGES[e.error] || '語音辨識失敗，請再試一次，或改用下方的文字輸入。', 'warn');
+    };
+    recognition.onend = () => {
+      if (!gotResult && !hadError) setStatus('沒有辨識到內容，請再試一次或改用文字輸入。', 'warn');
+      setMicState('idle');
+      recognition = null;
+    };
+    try {
+      recognition.start();
+    } catch (err) {
+      console.warn(err);
+      setStatus('無法啟動語音辨識，請重新整理頁面後再試。', 'warn');
+      setMicState('idle');
+    }
+  }
+
+  function parseTypedText() {
+    const value = $('voice-text').value.trim();
+    if (!value) {
+      UI.setFieldError($('voice-input-card'), 'voiceText', '請先輸入一句話，例如：午餐一百二');
+      $('voice-text').focus();
+      return;
+    }
+    UI.setFieldError($('voice-input-card'), 'voiceText', '');
+    showConfirm(value, 'text');
+  }
+
+  /* ---------- 確認畫面 ---------- */
+  function categoryOptions(selected) {
+    return `<option value="">請選擇類別</option>${Categories.all().map((c) => `<option value="${c.id}" ${c.id === selected ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}`;
+  }
+
+  function showConfirm(text, mode) {
+    const r = parse(text);
+    inputMode = mode;
+    confirming = true;
+    $('voice-heard').textContent = text;
+    $('voice-date').value = r.date;
+    $('voice-date').max = Utils.today();
+    $('voice-amount').value = r.amount === null ? '' : String(r.amount);
+    $('voice-category').innerHTML = categoryOptions(r.categoryId);
+    $('voice-item').value = r.itemName;
+    const form = $('voice-form');
+    UI.clearFieldErrors(form);
+    const labels = { amount: '金額', categoryId: '類別', itemName: '品項' };
+    form.querySelectorAll('[data-field]').forEach((el) => el.classList.toggle('needs-input', r.missing.includes(el.dataset.field)));
+    $('voice-missing').textContent = r.missing.length
+      ? `無法判斷：${r.missing.map((k) => labels[k]).join('、')}，請補填後再入帳。`
+      : '';
+    $('voice-input-card').hidden = true;
+    $('voice-confirm-card').hidden = false;
+    $('voice-result').hidden = true;
+    setStatus('');
+    setMicState('idle');
+    const firstMissing = r.missing.length ? form.querySelector(`[data-field="${r.missing[0]}"]`) : $('voice-confirm');
+    setTimeout(() => firstMissing && firstMissing.focus(), 30);
+  }
+
+  function closeConfirm() {
+    confirming = false;
+    $('voice-form').reset();
+    UI.clearFieldErrors($('voice-form'));
+    $('voice-confirm-card').hidden = true;
+    $('voice-input-card').hidden = false;
+  }
+
+  function cancelConfirm() {
+    closeConfirm(); // 不保留任何資料
+    $('voice-text').value = '';
+    setStatus('已取消，這筆沒有入帳。');
+  }
+
+  async function submitConfirm(e) {
+    e.preventDefault();
+    if (saving) return;
+    const form = $('voice-form');
+    const data = {
+      date: $('voice-date').value,
+      amount: $('voice-amount').value.trim(),
+      categoryId: $('voice-category').value,
+      itemName: $('voice-item').value.trim(),
+      note: '',
+    };
+    const { valid, errors } = Validation.expense(data);
+    if (!valid) {
+      UI.showFieldErrors(form, errors);
+      const first = form.querySelector('[aria-invalid="true"]');
+      if (first) first.focus();
+      return;
+    }
+    UI.clearFieldErrors(form);
+    if (inputMode === 'voice' && Subscription.voiceQuota().remaining <= 0) {
+      Subscription.openPaywall('voiceUnlimited');
+      return;
+    }
+    const record = {
+      date: data.date,
+      amount: Utils.round2(Number(data.amount.replace(/,/g, ''))),
+      categoryId: data.categoryId,
+      itemName: data.itemName,
+      note: '',
+      storeName: '',
+      invoiceNumber: '',
+      source: inputMode === 'voice' ? 'voice' : 'manual',
+      paymentMethod: null,
+    };
+    saving = true;
+    try {
+      if (!(await InvoiceDedupe.guard(record))) return;
+      Store.addExpense(record);
+      Store.incrementItem(record.categoryId, record.itemName);
+    } finally {
+      saving = false;
+    }
+    const message = buildAnnouncement(record);
+    closeConfirm();
+    $('voice-text').value = '';
+    $('voice-result-text').textContent = `✅ ${message}`;
+    $('voice-result').hidden = false;
+    setStatus('');
+    if (Store.getProfile().voiceAnnounce) speak(message);
+  }
+
+  /* ---------- 設定頁：語音播報開關 ---------- */
+  function renderSettings() {
+    const toggle = $('voice-announce-toggle');
+    toggle.checked = Boolean(Store.getProfile().voiceAnnounce);
+    $('voice-announce-hint').textContent = canSpeak()
+      ? '使用瀏覽器內建的語音播報，播報內容只有金額與剩餘預算。'
+      : '此瀏覽器不支援語音播報，入帳結果只會以文字顯示。';
+  }
+
+  function init() {
+    $('voice-mic').addEventListener('click', startListening);
+    $('voice-parse').addEventListener('click', parseTypedText);
+    $('voice-text').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); parseTypedText(); }
+    });
+    $('voice-form').addEventListener('submit', submitConfirm);
+    $('voice-cancel').addEventListener('click', cancelConfirm);
+    $('voice-again').addEventListener('click', () => { $('voice-result').hidden = true; startListening(); });
+    $('voice-form').addEventListener('input', (e) => {
+      const field = e.target.dataset.field;
+      if (field) { UI.setFieldError($('voice-form'), field, ''); e.target.classList.remove('needs-input'); }
+    });
+    $('voice-announce-toggle').addEventListener('change', (e) => {
+      Store.setProfile({ voiceAnnounce: e.target.checked });
+      UI.toast(e.target.checked ? '已開啟語音播報' : '已關閉語音播報', 'success');
+    });
+    // 部分瀏覽器的語音清單是非同步載入
+    if (canSpeak()) window.speechSynthesis.getVoices();
+    renderSupport();
+    setMicState('idle');
+  }
+
+  function render(reason) {
+    renderSupport();
+    renderQuota();
+    if (reason === 'nav' && !confirming) $('voice-result').hidden = true;
+  }
+
+  /** 離開語音頁時停止收音 */
+  window.addEventListener('hashchange', () => {
+    if (recognition && location.hash !== '#voice') recognition.abort();
+  });
+
+  return { init, render, renderSettings, parse, chineseToNumber, buildAnnouncement, isSupported };
+})();

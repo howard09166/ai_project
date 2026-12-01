@@ -1,10 +1,11 @@
 # 大學生記帳本（大學生記帳軟體專題）
 
-給大學生使用的網頁記帳本：3 秒快速記帳、月預算分配、品項統計、月底報告、成就徽章、分享卡片、QR Code 手機配對、CSV 匯入與 JSON 備份。
+給大學生使用的網頁記帳本：3 秒快速記帳、語音記帳、月預算分配、品項統計、月底報告、成就徽章、分享卡片、QR Code 手機配對、CSV 匯入與 JSON 備份、發票重複防護、每日提醒，以及訂閱方案介面（模擬）。
 
 - 純 HTML / CSS / JavaScript（不需要建置工具），一份 `index.html`、一份 `style.css`，手機與電腦共用（響應式）
 - 資料：Firebase Firestore（匿名登入），離線時先存 localStorage，恢復連線後自動同步
 - 第三方函式庫（CDN）：Firebase compat SDK 10.12.2、Chart.js 4.4.1、qrcodejs 1.0.0、html2canvas 1.4.1
+- 瀏覽器內建 API：Web Speech API（語音辨識與播報）、Notification API（提醒通知）；**不使用任何付費 API**
 
 > **尚未填入 Firebase 設定時**，程式會自動以「本機模式」執行（資料只存在這台裝置的瀏覽器），除了手機配對以外的功能都能直接測試。
 
@@ -29,18 +30,23 @@
     ├── validation.js          輸入驗證規則（中文錯誤訊息）
     ├── ui.js                  toast、loading、對話框、欄位錯誤、同步狀態
     ├── charts.js              Chart.js 圓餅圖封裝
-    ├── storage.js             資料層：localStorage + 待同步佇列 + Firestore
+    ├── storage.js             資料層：localStorage + 待同步佇列 + Firestore（含 users/{uid} 使用者設定）
+    ├── invoice-dedupe.js      發票號碼 / 同日同金額同店家的重複入帳檢查（所有新增入口共用）
     ├── auth.js                Firebase 初始化、匿名登入、資料 uid
-    ├── nav.js                 單頁式頁面切換（#hash）
+    ├── nav.js                 單頁式頁面切換（#hash），可設定頁面守門（付費牆）
+    ├── subscription.js        訂閱方案設定、hasFeature()、付費牆、設定頁「方案」區塊
     ├── budget.js              月預算計算與設定表單
-    ├── expense.js             快速記帳、常用品項、編輯 / 刪除
+    ├── expense.js             快速記帳、常用品項、店家 / 發票號碼、掃描發票入口、編輯 / 刪除
+    ├── voice.js               語音記帳：語音辨識、規則解析、確認畫面、語音播報
+    ├── reminder.js            每日提醒：站內橫幅、瀏覽器通知
     ├── achievements.js        連續記帳天數、守住預算類別數、徽章
     ├── home.js                首頁
-    ├── stats.js               統計頁（期間篩選、排行榜、圓餅圖、明細）
+    ├── stats.js               統計頁（期間篩選、排行榜、圓餅圖、明細、已入帳發票）
     ├── report.js              月報（預算比較、超支分析、下月提醒、與上月比較）
     ├── share.js               分享卡片（html2canvas、Web Share API）
     ├── pairing.js             QR Code 手機配對
     ├── bank.js                銀行連結「即將推出」頁
+    ├── roommate.js            室友分帳「即將推出」頁（進階版功能）
     ├── csv-import.js          CSV 對帳單匯入
     ├── backup.js              JSON 備份匯出 / 匯入
     ├── demo-data.js           示範資料
@@ -63,6 +69,7 @@
 
 > 也可用 Python 啟動：在專案資料夾執行 `python -m http.server 5500`，再開 `http://localhost:5500`。
 > 請不要直接雙擊 `index.html`（`file://` 開啟時 Firebase 匿名登入無法使用）。
+> **語音記帳與瀏覽器通知只能在 HTTPS 或 localhost / 127.0.0.1 下使用**，詳見第 6-1 節。
 
 ---
 
@@ -113,7 +120,14 @@ service cloud.firestore {
 
     // ===== 使用者資料：只能讀寫自己 uid（或已配對裝置）底下的資料 =====
     match /users/{uid} {
-      allow read, write: if canAccess(uid);
+      allow read, delete: if canAccess(uid);
+      // 使用者設定欄位（方案、提醒、語音播報）只接受合法的值
+      allow create, update: if canAccess(uid)
+        && (!('plan' in request.resource.data) || request.resource.data.plan in ['free', 'student', 'premium'])
+        && (!('reminderTime' in request.resource.data)
+            || (request.resource.data.reminderTime is string && request.resource.data.reminderTime.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$')))
+        && (!('reminderEnabled' in request.resource.data) || request.resource.data.reminderEnabled is bool)
+        && (!('voiceAnnounce' in request.resource.data) || request.resource.data.voiceAnnounce is bool);
 
       match /budgets/{month}            { allow read, write: if canAccess(uid); }
       match /achievements/{id}          { allow read, write: if canAccess(uid); }
@@ -126,7 +140,13 @@ service cloud.firestore {
           && request.resource.data.amount > 0
           && request.resource.data.itemName is string
           && request.resource.data.itemName.size() > 0
-          && request.resource.data.itemName.size() <= 30;
+          && request.resource.data.itemName.size() <= 30
+          && (!('source' in request.resource.data)
+              || request.resource.data.source in ['scan', 'manual', 'voice', 'import'])
+          && (!('invoiceNumber' in request.resource.data)
+              || (request.resource.data.invoiceNumber is string
+                  && (request.resource.data.invoiceNumber == ''
+                      || request.resource.data.invoiceNumber.matches('^[A-Z]{2}[0-9]{8}$'))));
       }
 
       // 配對紀錄：只有持有有效配對碼的裝置能為自己建立
@@ -160,6 +180,9 @@ service cloud.firestore {
 }
 ```
 
+> ⚠️ 第二階段更新了 `users/{uid}` 與 `expenses` 的規則（方案 / 提醒欄位、`source`、`invoiceNumber`），**已經貼過舊規則的話請重新貼上並發布**。
+> 目前方案（`plan`）由前端寫入，只適合展示；正式收費時應改由後端（例如 Cloud Functions 收到付款通知後）寫入，並在規則中禁止前端修改 `plan`。
+
 **為什麼多了 `users/{uid}/devices`？** 規格要求「使用者只能讀寫自己 uid 底下的資料」，但手機匿名登入會拿到另一個 auth uid。
 配對時手機會在電腦端 uid 底下建立 `devices/{手機 uid}`（規則會檢查配對碼有效），之後規則就把這支手機視為同一個使用者。
 
@@ -169,13 +192,15 @@ service cloud.firestore {
 
 | 路徑 | 欄位 |
 |---|---|
-| `users/{uid}` | `createdAt`、`lastActiveAt`（時間戳記） |
+| `users/{uid}` | `createdAt`、`lastActiveAt`（時間戳記）、`plan`（`free` / `student` / `premium`，預設 `free`）、`reminderTime`（`HH:MM`，預設 `21:00`）、`reminderEnabled`、`voiceAnnounce` |
 | `users/{uid}/budgets/{yyyy-mm}` | `totalIncome`、`savingsGoal`、`allocations`（類別 id → 0～1，合計 1） |
-| `users/{uid}/expenses/{expenseId}` | `date`（yyyy-mm-dd）、`amount`（>0）、`categoryId`、`itemName`、`note`、`paymentMethod`（預留，null）、`createdAt` |
+| `users/{uid}/expenses/{expenseId}` | `date`（yyyy-mm-dd）、`amount`（>0）、`categoryId`、`itemName`、`note`、`paymentMethod`（預留，null）、`createdAt`、`invoiceNumber`（字串，可為空）、`source`（`scan` / `manual` / `voice` / `import`）、`storeName`（店家，可為空） |
 | `users/{uid}/achievements/{achievementId}` | `unlockedAt` |
 | `users/{uid}/itemFrequency/{categoryId}` | `items`（品項名稱 → 使用次數） |
 | `users/{uid}/devices/{deviceUid}` | `code`、`pairedAt`（**額外新增**，供配對裝置通過安全規則） |
 | `pairings/{code}` | `uid`、`createdAt`、`expiresAt`（+5 分鐘）、`used` |
+
+舊資料沒有 `invoiceNumber` / `source` / `storeName` 欄位時，程式視為空白 / `manual`，不需要搬移資料。
 
 預算規則：某月份沒有預算文件時，沿用「之前最近一個月份」的設定；在設定頁儲存只會寫入**本月**文件，因此不會改動過去月份。
 
@@ -194,7 +219,87 @@ service cloud.firestore {
 
 ---
 
-## 6. 測試清單與自我檢查結果
+## 6. 第二階段功能說明（語音記帳、方案、載具防重複、提醒）
+
+> 這一節的功能**都不使用任何付費 API**：語音辨識 / 播報使用瀏覽器內建的 Web Speech API，文字解析使用規則（正規表示式 + 關鍵字），不呼叫 AI 模型；訂閱只有介面與方案切換，沒有金流；沒有銀行 API，也沒有任何帳密欄位。
+
+### 6-1 語音記帳（`js/voice.js`，導覽列「🎙️ 語音」）
+
+**流程**：按麥克風 → 說一句話（例如「午餐一百二」）→ **確認畫面**顯示日期、金額、類別、品項 → 可修改 → 按「確認入帳」才寫入資料。按「取消」不會保留任何資料。
+
+- 每次按下只辨識一句話（`continuous = false`，語言 `zh-TW`）；按鈕有「待命 / 聆聽中 / 處理中」三種狀態，聆聽中會變成實心並有脈動外框。
+- 解析規則：
+  - 金額：阿拉伯數字（`120`、`1,200`）與中文數字（`一百二`=120、`兩百三十`=230、`兩百三`=230、`五十元`、`一千五`=1500、`一萬二`=12000、`一百零五`=105）。後面接量詞的數字（「兩**杯**」「一**個**」）視為數量，不當成金額。
+  - 類別：關鍵字對應 18 個類別（例如「午餐、早餐、咖啡、飲料」→ 食品與飲料；「捷運、公車、計程車」→ 交通；「電影、遊戲」→ 娛樂），取最長的關鍵字；也可以直接說類別名稱（「娛樂」「交通」）。
+  - 日期：「今天 / 昨天 / 前天」，沒提到就是今天。
+  - 品項：去掉日期、金額、類別名稱與句首句尾贅字（我、花了、買了、搭、元…）後剩下的詞；沒剩下時用比對到的關鍵字。
+  - **判斷不出來的欄位一律留空**（確認畫面會標出「無法判斷：類別、品項」），由使用者補填，不猜測。
+- 入帳後以語音播報，例如「已記錄午餐 120 元，本月食品與飲料剩餘預算約 4,980 元。這筆約佔記帳前剩餘預算的 2%。」
+  - 消費力判斷 = 這筆金額 ÷ 記帳前該類別的本月剩餘預算；比例 ≥ 30% 時加一句「比例較高，可以留意接下來的支出」。語氣只陳述數字，不使用責備或恐嚇用語。
+  - 可在「設定 → 語音播報」關閉。
+- 不支援語音的瀏覽器：顯示「此瀏覽器不支援語音輸入，請使用 Chrome 或 Edge，或改用手動輸入」，並保留「直接輸入一句話」與「改用一般記帳表單」。
+- 麥克風權限被拒、沒聽到聲音、找不到麥克風、網路錯誤，都有對應的中文提示。
+- 頁面固定顯示隱私說明：「語音辨識由瀏覽器提供，部分瀏覽器（如 Chrome）會將語音送至其伺服器處理。」
+
+**瀏覽器支援**（依瀏覽器版本可能不同，請以實測為準）：
+
+| 瀏覽器 | 語音辨識 | 語音播報 | 說明 |
+|---|---|---|---|
+| Chrome（Windows / macOS / Android） | ✅ | ✅ | 語音會送到 Google 的伺服器辨識，需要網路 |
+| Edge（Windows / macOS） | ✅ | ✅ | 使用 Microsoft 的線上語音服務，需要網路 |
+| Safari（macOS 14.1 以上、iOS 14.5 以上） | ⚠️ 部分支援 | ✅ | 透過 `webkitSpeechRecognition`；iPhone 上的 Chrome / Edge 也使用 Safari 引擎 |
+| Firefox | ❌ | ✅ | 顯示不支援提示，改用文字輸入 |
+
+**HTTPS 需求**：瀏覽器只允許在 **HTTPS** 或 **localhost / 127.0.0.1** 下使用麥克風。
+- 電腦用 Live Server 開 `http://127.0.0.1:5500` 可以測試。
+- 手機用區網 IP（`http://192.168.x.x:5500`）開啟時**不是**安全來源，語音按鈕會被隱藏並顯示提示；要在手機上用語音，請部署到 HTTPS（例如 Firebase Hosting、GitHub Pages）。
+
+**隱私說明**：本程式不會自己錄音或上傳音檔，辨識完全交給瀏覽器。但 Chrome 與 Edge 的語音辨識是**雲端服務**，說話內容會送到 Google / Microsoft 的伺服器轉成文字，本專案無法控制其處理方式；不想上傳語音的使用者可改用文字輸入。程式只保存辨識後的文字解析結果（金額、類別、品項），且必須經過確認才會入帳。
+
+### 6-2 訂閱方案（`js/subscription.js`，設定頁「⭐ 方案」）
+
+| 方案 id | 名稱 | 價格（顯示用，價格待確認） | voiceUnlimited | reportAdvanced | roommateSplit | adFree |
+|---|---|---|---|---|---|---|
+| `free` | 免費版 | NT$ 0 | ❌（每天 5 筆） | ❌ | ❌ | ❌ |
+| `student` | 學生方案 | NT$ 39 / 月 | ✅ | ✅ | ❌ | ✅ |
+| `premium` | 進階版 | NT$ 79 / 月 | ✅ | ✅ | ✅ | ✅ |
+
+- 方案設定集中在 `subscription.js` 的 `PLANS`（`{ id, name, price, features: {...} }`），新增功能開關時只改這裡。
+- 目前方案存在 Firestore `users/{uid}.plan`（預設 `free`）；本機模式存在 localStorage。
+- 判斷功能：`Subscription.hasFeature('roommateSplit')`；沒有權限時 `Subscription.requireFeature(...)` 會開啟付費牆頁面（方案比較表 + 「升級」按鈕）。
+- **「升級」只顯示「付款功能即將推出」，不會變更方案。**
+- 目前實際有閘門的功能：
+  - `roommateSplit`：「室友分帳」頁（`js/roommate.js`，本週只有說明畫面與「即將推出」）。
+  - `voiceUnlimited`：免費版每天最多 5 筆語音記帳，超過時顯示付費牆（以當天 `source = "voice"` 的紀錄數計算）。
+  - `reportAdvanced`、`adFree`：目前只有設定與比較表，尚未對應實際功能（本專案沒有廣告）。
+
+**切換測試方案（開發用）**：設定頁「方案」區塊下方有標示「開發用」的下拉選單，可直接切換免費版 / 學生方案 / 進階版來展示差異。
+**正式版需移除**：把 `subscription.js` 的 `DEV_PLAN_SWITCHER` 改為 `false`，並刪除 `renderSettingsCard()` 中的 `dev-box` 區塊與 `init()` 中處理 `dev-plan-select` 的程式。
+
+### 6-3 載具重複防護（`js/invoice-dedupe.js`）
+
+- 每筆支出新增欄位：`invoiceNumber`（字串，可為空，格式為 2 個英文字母 + 8 位數字，自動轉大寫、去掉空白與「-」）、`source`（`scan` / `manual` / `voice` / `import`）、`storeName`（店家，選填）。
+- 帶有發票號碼的紀錄在儲存前會先檢查：先查本機資料（已與雲端同步），有連上 Firestore 時再以 `where('invoiceNumber', '==', …)` 查詢雲端。已存在就**阻止儲存**並顯示「此發票已於 YYYY-MM-DD 記錄」。
+- 手動記帳且沒有發票號碼時，若已有「同日、同金額、同店家」的紀錄，會跳出確認視窗（「先不要 / 仍要新增」）。店家欄位空白時改用品項名稱比對。
+- 所有提示都是頁面內的對話框，不使用 `alert()`。手動、語音、掃描、CSV 匯入都呼叫同一個模組（CSV 會在預覽時標出重複列並略過）。
+- 統計頁新增「已入帳發票」區塊，列出所有含發票號碼的紀錄與來源標籤。
+- **掃描發票（待實作）**：記帳頁保留「📷 掃描發票」按鈕，本週以手動輸入發票號碼替代（來源標記為「掃描」）。未來預計以 jsQR（CDN）解析電子發票 QR Code。
+
+### 6-4 每日提醒（`js/reminder.js`，設定頁「⏰ 每日提醒」）
+
+- 提醒時間存在 `users/{uid}.reminderTime`（預設 `21:00`），開關存在 `users/{uid}.reminderEnabled`。
+- 開啟網頁時，若今天還沒有任何紀錄，頁面上方顯示「今天還沒記帳喔」橫幅（可按 × 關閉，本次開啟期間不再顯示）；記完一筆後橫幅自動消失。
+- **瀏覽器通知權限**：只有在使用者按下「允許瀏覽器通知」時才會請求，頁面載入時不會跳出權限視窗。允許後，到了提醒時間且網頁開著、今天仍沒有紀錄時，會發出一次通知（每天最多一次）。
+  - 權限被封鎖後，網頁無法再次詢問，需到瀏覽器的網站設定中手動改回「允許」。
+  - 通知同樣只能在 HTTPS 或 localhost 下使用。
+  - Android 版 Chrome 不允許網頁直接 `new Notification()`（需要 Service Worker），此時會改用頁面內提示。
+- 不實作 Web Push：**網頁關閉時不會提醒**，留待下一階段。
+
+---
+
+## 7. 測試清單與自我檢查結果
+
+### 7-1 第一階段
 
 自我檢查環境：Chromium（Claude 內建瀏覽器）+ `python -m http.server`，**本機模式（未設定 Firebase）**，2026-11-29。
 
@@ -216,9 +321,30 @@ service cloud.firestore {
 | 14 | 載入示範資料可展示所有功能 | ✅ 通過（約 390 筆、3 個月份，可看到超支分析、上月比較、7 個徽章） |
 | 15 | 銀行連結頁顯示「即將推出」且無帳密欄位 | ✅ 通過（頁面內 input 數量為 0） |
 
+### 7-2 第二階段（語音 / 方案 / 載具 / 提醒）
+
+自我檢查環境同上，2026-12-01。內建瀏覽器無法對麥克風說話，語音部分以「模擬的 SpeechRecognition 物件」回傳辨識文字來測試整個流程；**請你再用真的麥克風在 Chrome 實測一次第 1 項**。
+
+| # | 驗收標準 | 結果 |
+|---|---|---|
+| 1 | Chrome 說「午餐一百二」，確認畫面顯示金額 120、類別食品與飲料 | ✅ 流程通過（模擬辨識結果「午餐一百二」→ 金額 120、食品與飲料、品項午餐）。⚠️ 真實麥克風待你實測 |
+| 2 | 確認前不寫入；取消後無新增紀錄 | ✅ 通過（確認畫面出現時紀錄數為 0；取消後仍為 0；缺欄位時無法入帳） |
+| 3 | 不支援語音的瀏覽器顯示提示並保留手動輸入 | ✅ 通過（移除 SpeechRecognition 後顯示提示、隱藏麥克風，文字輸入與一般記帳表單仍可用） |
+| 4 | 入帳後語音播報，可於設定關閉 | ✅ 通過（播報文字含剩餘預算與比例；關閉後不再呼叫 speechSynthesis） |
+| 5 | 免費版點「室友分帳」顯示付費牆；切到進階版可進入佔位頁 | ✅ 通過（切回免費版後再次被擋） |
+| 6 | 付費牆「升級」只顯示提示，不改變方案 | ✅ 通過（顯示「付款功能即將推出」，plan 仍為 free） |
+| 7 | 同一發票號碼無法重複入帳且有明確提示 | ✅ 通過（對話框顯示「此發票已於 2026-12-01 記錄」，欄位同時標示；CSV 匯入也會略過重複列） |
+| 8 | 手動記帳未填發票號碼時，同日同店家同金額跳出確認 | ✅ 通過（「先不要」不新增；「仍要新增」才新增） |
+| 9 | 已入帳發票清單正確列出 | ✅ 通過（顯示發票號碼、日期、品項、店家、金額與來源標籤） |
+| 10 | 當天無紀錄顯示提醒橫幅，有紀錄時不顯示 | ✅ 通過（另測：關閉提醒後不顯示；模擬已授權通知時，到點只通知一次） |
+| 11 | 不存在付費 API 程式碼或金鑰欄位 | ✅ 通過（全專案搜尋 openai / azure / speech API / api key，只剩 Firebase 佔位設定） |
+| 12 | 不存在銀行帳密輸入欄位 | ✅ 通過（沒有 password 欄位；銀行頁 input 數量為 0） |
+| — | 375px 手機版所有頁面無水平捲動、按鈕高度 ≥ 44px | ✅ 通過（含語音、方案、室友分帳、統計發票清單） |
+| — | Firestore 同步新欄位（plan、reminderTime、invoiceNumber 查詢） | ⚠️ **未實測**：需要你的 Firebase 專案 |
+
 ---
 
-## 7. 功能清單
+## 8. 功能清單
 
 ### 已完成
 - [x] 響應式單頁：手機底部導覽列 / 電腦左側 sidebar，最大寬度 1100px 置中
@@ -238,24 +364,39 @@ service cloud.firestore {
 - [x] 示範資料
 - [x] 離線：先寫 localStorage + 待同步佇列，恢復連線自動同步；顯示「目前無法連線，資料已暫存於本機」
 - [x] 所有錯誤以中文顯示在畫面上，未使用 `alert()`
+- [x] 語音記帳：Web Speech API 辨識（zh-TW、一次一句）、三種按鈕狀態、規則解析金額 / 類別 / 日期 / 品項、確認畫面、取消不留資料
+- [x] 語音播報入帳結果與剩餘預算比例（中性語氣，可在設定關閉）、隱私說明、不支援時的提示
+- [x] 訂閱方案介面：三種方案設定物件、`hasFeature()`、付費牆（比較表 + 升級提示）、開發用測試方案切換
+- [x] 室友分帳「即將推出」頁（進階版功能，有閘門）
+- [x] 載具重複防護：`invoiceNumber` / `source` / `storeName` 欄位、發票號碼重複阻止、同日同金額同店家確認、CSV 匯入略過重複、已入帳發票清單
+- [x] 每日提醒：站內橫幅（可關閉）、使用者按鈕觸發的通知權限、到點通知（網頁開著時）、可在設定關閉
 
 ### 未完成 / 依規格不實作
 - [ ] Google 登入、自動分類、群體比較、AI API、真實銀行 API、App Store 設定（規格第九節要求本週不做）
 - [ ] PWA `manifest.json` 與 Service Worker（程式已採相對路徑、無 inline 事件，之後可直接加入）
 - [ ] 手機配對的端對端實測（需要你的 Firebase 專案）
+- [ ] 掃描發票 QR Code（預計用 jsQR，本週以手動輸入發票號碼替代）
+- [ ] 真實金流與方案升級（本週僅介面；`reportAdvanced`、`adFree` 只有設定，尚未對應功能）
+- [ ] 室友分帳的實際計算（本週只有說明頁）
+- [ ] Web Push（網頁關閉時的提醒），需要 Service Worker 與推播伺服器
+- [ ] 正式版移除「切換測試方案」（見第 6-2 節）
 
 ---
 
-## 8. 需要你手動處理的部分
+## 9. 需要你手動處理的部分
 
 1. **填入 Firebase 設定**：`js/firebase-config.js`（第 3-1 節）
 2. **啟用匿名登入**、**建立 Firestore**、**貼上安全規則**（第 3-2～3-4 節）
 3. 要用手機配對時：把電腦的區網 IP 加到 Firebase「已授權網域」（第 5 節）
 4. 替換 `icons/categories/` 內的圖示（選擇性）
+5. **重新貼上第 3-4 節的安全規則**（第二階段新增了方案、提醒、發票欄位的檢查）
+6. 要在手機上用語音記帳或通知：部署到 **HTTPS** 網址，並把該網域加到 Firebase「已授權網域」
+7. 用真的麥克風在 Chrome / Edge 實測語音記帳（第 7-2 節第 1 項）
+8. 確定價格後，修改 `js/subscription.js` 中 `PLANS` 的 `price` 字串，並拿掉「價格待確認」
 
 ---
 
-## 9. 已知限制
+## 10. 已知限制
 
 - **原始需求的第一、二節未包含在提供的訊息中**（訊息從「請確保每個 JS 檔案職責單一」開始），因此技術選擇採最簡單方案：原生 JavaScript + Firebase compat SDK（CDN），JS 檔案放在 `js/` 資料夾。
 - 規格中「備份 / CSV / 示範資料」都寫在 `backup.js`；為了符合「每個 JS 檔案職責單一」，拆成 `backup.js`、`csv-import.js`、`demo-data.js`。另外新增 `charts.js`、`settings.js` 等共用 / 組裝檔。
@@ -270,3 +411,10 @@ service cloud.firestore {
 - 「下月提醒」針對**超出金額最多**的類別給建議；建議文字為固定規則組合，不使用 AI。
 - 示範資料使用固定亂數種子，月份依「今天」往前推兩個月產生，數字會隨執行月份不同而略有差異。
 - html2canvas 對 emoji 的繪製效果依作業系統字型而定。
+- **語音解析為規則方式**：只認得常見說法與內建關鍵字，例如「便利商店八十五」判斷不出類別、「兩杯咖啡一百元」的品項會是「兩杯咖啡」；判斷不出來的欄位會留空讓使用者補，不會猜測。「三塊五」這類小數口語、一句話多筆消費目前不支援。
+- 語音辨識的準確度取決於瀏覽器與網路；Chrome / Edge 的辨識在雲端進行，離線時無法使用（會顯示網路錯誤提示）。
+- **付費功能僅為模擬**：沒有金流，「升級」不會變更方案；目前方案由前端寫入，使用者可自行修改，正式收費前需改由後端控管。
+- 免費版每日 5 筆語音記帳是以當天 `source = "voice"` 的紀錄數計算，刪除語音紀錄會釋出額度；在語音頁「直接輸入一句話」記的帳算手動輸入，不佔額度。
+- 「同日、同金額、同店家」檢查只在**手動新增**時進行；店家空白時以品項名稱比對。編輯既有紀錄時只檢查發票號碼。
+- 發票重複檢查以本機資料為主、雲端查詢為輔；兩台裝置在同一時間、離線狀態下輸入同一張發票，仍可能各自存入。
+- 提醒橫幅按 × 後只在這次開啟期間隱藏；通知每天最多一次，且只在網頁開著時才會發出。

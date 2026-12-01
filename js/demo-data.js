@@ -33,11 +33,19 @@ const DemoData = (() => {
     const expenses = {};
     const freq = {};
     let seq = 0;
+    // 超市與購物的紀錄附上發票號碼（來源標為「掃描」），用來展示「已入帳發票」清單。
+    // 號碼由流水號推得、不使用亂數，避免改變其他示範資料的內容。
+    const WITH_INVOICE = { 超市採買: '全聯', 衣服: 'UNIQLO', '3C 用品': '燦坤' };
     const add = (date, categoryId, itemName, amount, note = '') => {
       seq += 1;
       const id = `demo-${date.replace(/-/g, '')}-${String(seq).padStart(4, '0')}`;
       const createdAt = Utils.parseDate(date).getTime() + (8 + (seq % 13)) * 3600000;
-      expenses[id] = { date, amount, categoryId, itemName, note, paymentMethod: null, createdAt };
+      const store = WITH_INVOICE[itemName] || '';
+      const invoiceNumber = store ? `DM${String(10000000 + seq * 7919).slice(-8)}` : '';
+      expenses[id] = {
+        date, amount, categoryId, itemName, note, paymentMethod: null, createdAt,
+        storeName: store, invoiceNumber, source: store ? 'scan' : 'manual',
+      };
       freq[categoryId] = freq[categoryId] || {};
       freq[categoryId][itemName] = (freq[categoryId][itemName] || 0) + 1;
     };

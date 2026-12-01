@@ -548,6 +548,116 @@ table.budget-table { width: 100%; border-collapse: collapse; font-size: .9rem; m
 .modal-body { padding: 12px 0; }
 .modal-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 
+/* ---------- 共用：輸入框 + 按鈕、開關列 ---------- */
+.input-with-btn { display: flex; gap: 8px; align-items: stretch; }
+.input-with-btn .input { flex: 1 1 auto; min-width: 0; }
+.input-with-btn .btn { flex: 0 0 auto; white-space: nowrap; }
+.btn-sm { min-height: var(--tap); padding: 6px 14px; font-size: .9rem; }
+.switch-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: var(--tap);
+  margin: 8px 0;
+  cursor: pointer;
+  font-weight: 600;
+}
+.switch-row input { width: 22px; height: 22px; flex: 0 0 auto; accent-color: var(--primary); }
+.needs-input { border-color: var(--accent); background: var(--accent-soft); }
+
+/* ---------- 每日提醒橫幅 ---------- */
+.reminder-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: calc(100% - 32px);
+  max-width: calc(1100px - 32px);
+  margin: 0 auto 12px;
+  padding: 6px 6px 6px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+.reminder-banner[hidden] { display: none; }
+.reminder-text { flex: 1 1 auto; font-weight: 600; }
+
+/* ---------- 語音記帳 ---------- */
+.privacy-note {
+  max-width: 640px;
+  margin: 0 auto 12px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: .85rem;
+}
+.voice-layout { max-width: 640px; margin: 0 auto; }
+.voice-card { text-align: center; }
+.voice-card .voice-manual { text-align: left; margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--border); }
+.mic-btn {
+  width: 100%;
+  min-height: 150px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 2px solid var(--primary);
+  border-radius: 20px;
+  background: var(--primary-soft);
+  color: var(--primary-dark);
+  font-size: 1.05rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background .2s, color .2s, box-shadow .2s;
+}
+.mic-btn[hidden] { display: none; }
+.mic-icon { font-size: 2.6rem; line-height: 1; }
+.mic-btn[data-state="listening"] {
+  background: var(--primary);
+  color: #fff;
+  box-shadow: 0 0 0 6px var(--primary-soft);
+  animation: mic-pulse 1.2s ease-in-out infinite;
+}
+.mic-btn[data-state="processing"] { background: var(--bg); color: var(--muted); border-color: var(--border); cursor: progress; }
+@keyframes mic-pulse {
+  0%, 100% { box-shadow: 0 0 0 4px var(--primary-soft); }
+  50% { box-shadow: 0 0 0 12px var(--primary-soft); }
+}
+.voice-status { min-height: 1.4em; margin: 10px 0 0; }
+.voice-status-warn { background: var(--notice-soft); color: var(--notice); padding: 8px 12px; border-radius: var(--radius-sm); text-align: left; }
+.voice-result { margin-top: 12px; padding: 12px; border-radius: var(--radius-sm); background: var(--ok-soft); color: var(--ok); text-align: left; }
+.voice-result p { margin: 0 0 8px; }
+#voice-unsupported { margin-bottom: 12px; text-align: left; }
+
+/* ---------- 已入帳發票 ---------- */
+.invoice-list { list-style: none; margin: 0; padding: 0 10px 0 0; max-height: 420px; overflow-y: auto; }
+.invoice-list li { padding: 10px 0; border-bottom: 1px solid var(--border); }
+.invoice-list li:last-child { border-bottom: 0; }
+.invoice-line { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.invoice-line + .invoice-line { margin-top: 2px; }
+.invoice-line .small { min-width: 0; overflow-wrap: anywhere; }
+.invoice-no { font-weight: 700; }
+.source-tag { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: .78rem; font-weight: 600; background: var(--bg); color: var(--muted); }
+.source-scan { background: var(--primary-soft); color: var(--primary-dark); }
+.source-voice { background: var(--accent-soft); color: var(--notice); }
+.source-import { background: var(--ok-soft); color: var(--ok); }
+
+/* ---------- 方案 / 付費牆 ---------- */
+.plan-features { list-style: none; padding: 0; margin: 8px 0; }
+.plan-features li { padding: 3px 0; }
+.dev-box { margin-top: 16px; padding: 4px 12px 12px; border: 1px dashed var(--notice); border-radius: var(--radius-sm); }
+.dev-badge { display: inline-block; padding: 1px 8px; border-radius: 999px; background: var(--notice-soft); color: var(--notice); font-size: .78rem; }
+.paywall { max-width: 760px; margin: 0 auto; text-align: center; }
+.paywall .big-emoji { font-size: 2.6rem; }
+.plan-table { width: 100%; border-collapse: collapse; min-width: 480px; font-size: .92rem; }
+.plan-table th, .plan-table td { padding: 10px 8px; border-bottom: 1px solid var(--border); text-align: center; vertical-align: middle; }
+.plan-table tbody th { text-align: left; font-weight: 500; }
+.plan-table .is-current { background: var(--primary-soft); }
+.plan-table tr.is-highlight th, .plan-table tr.is-highlight td { background: var(--accent-soft); font-weight: 700; }
+.plan-table .tag { margin-top: 4px; }
+
 /* =========================================================
    電腦版：寬度 768px 以上
    ========================================================= */
@@ -597,6 +707,7 @@ table.budget-table { width: 100%; border-collapse: collapse; font-size: .9rem; m
   .alloc-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .summary-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .chart-box { height: 340px; }
+  .reminder-banner { width: calc(100% - 48px); max-width: calc(1100px - 48px); }
 
   .toast-container { bottom: 24px; left: calc(50% + var(--nav-width) / 2); }
   .modal-backdrop { align-items: center; }

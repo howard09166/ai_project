@@ -37,11 +37,14 @@ const Backup = (() => {
     Object.entries(pick('expenses')).forEach(([id, e]) => {
       const v = e && Validation.expense({
         amount: String(e.amount), date: e.date, categoryId: e.categoryId, itemName: e.itemName, note: e.note || '',
+        invoiceNumber: e.invoiceNumber || '', storeName: e.storeName || '',
       });
       if (!v || !v.valid || !/^[\w-]{1,64}$/.test(id)) { skipped += 1; return; }
       data.expenses[id] = {
         date: e.date, amount: Number(e.amount), categoryId: e.categoryId, itemName: String(e.itemName).trim(),
         note: String(e.note || ''), paymentMethod: e.paymentMethod ?? null, createdAt: Number(e.createdAt) || Date.now(),
+        invoiceNumber: Utils.normalizeInvoice(e.invoiceNumber), storeName: String(e.storeName || '').trim(),
+        source: InvoiceDedupe.isValidSource(e.source) ? e.source : 'manual',
       };
     });
     Object.keys(data.budgets).forEach((m) => { if (!/^\d{4}-\d{2}$/.test(m)) delete data.budgets[m]; });

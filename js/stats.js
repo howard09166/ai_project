@@ -83,6 +83,29 @@ const Stats = (() => {
     renderChart(byCat, list.length === 0);
     renderTopItems(list, total);
     renderCategories(byCat, total);
+    renderInvoices();
+  }
+
+  /** 已入帳發票：列出所有含發票號碼的紀錄與來源標籤 */
+  function renderInvoices() {
+    const list = Store.listExpenses().filter((e) => e.invoiceNumber);
+    if (!list.length) {
+      $('stats-invoices').innerHTML = '<p class="empty">還沒有含發票號碼的紀錄。記帳時填寫「發票號碼」或使用「掃描發票」後會列在這裡。</p>';
+      return;
+    }
+    $('stats-invoices').innerHTML = `
+      <p class="muted small">共 ${list.length} 張發票，同一個發票號碼只能入帳一次。</p>
+      <ul class="invoice-list">${list.map((e) => `
+        <li>
+          <div class="invoice-line">
+            <span class="mono invoice-no">${esc(e.invoiceNumber)}</span>
+            <span class="source-tag source-${esc(e.source || 'manual')}">${esc(InvoiceDedupe.sourceLabel(e.source))}</span>
+          </div>
+          <div class="invoice-line">
+            <span class="muted small">${esc([e.date, e.itemName, e.storeName].filter(Boolean).join(' · '))}</span>
+            <strong>${Utils.formatMoney(e.amount)}</strong>
+          </div>
+        </li>`).join('')}</ul>`;
   }
 
   function renderChart(byCat, empty) {

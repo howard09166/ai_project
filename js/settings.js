@@ -1,7 +1,8 @@
 /**
  * settings.js
- * 職責：設定頁的組裝 —— 預算表單、配對狀態、帳號與同步資訊。
- * （各功能的邏輯分別在 budget.js、pairing.js、csv-import.js、backup.js、demo-data.js）
+ * 職責：設定頁的組裝 —— 預算表單、方案、提醒、語音播報、配對狀態、帳號與同步資訊。
+ * （各功能的邏輯分別在 budget.js、subscription.js、reminder.js、voice.js、pairing.js、
+ *   csv-import.js、backup.js、demo-data.js）
  */
 const Settings = (() => {
   const $ = (id) => document.getElementById(id);
@@ -17,6 +18,9 @@ const Settings = (() => {
   function render(reason) {
     // 資料變動時，若使用者正在編輯預算就不覆蓋表單
     if (reason === 'nav' || !Budget.isDirty()) Budget.renderForm();
+    Subscription.renderSettingsCard();
+    Reminder.renderSettings();
+    Voice.renderSettings();
     Pairing.renderStatus();
     renderAccount();
   }

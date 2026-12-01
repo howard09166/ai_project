@@ -4,13 +4,16 @@
  * 各頁模組透過 Nav.register(頁面, render) 註冊；render(reason) 的 reason 為
  *   'nav'  ：剛切換到此頁
  *   'data' ：資料有變動，需要更新畫面
+ * 需要權限的頁面可用 Nav.setGuard(頁面, fn) 加上守門：fn 回傳另一個頁面名稱時，改顯示該頁（例如付費牆）。
  */
 const Nav = (() => {
-  const PAGES = ['home', 'expense', 'stats', 'report', 'settings', 'bank'];
+  const PAGES = ['home', 'expense', 'voice', 'stats', 'report', 'settings', 'bank', 'roommate', 'paywall'];
   const handlers = {};
+  const guards = {};
   let current = null;
 
   function register(page, render) { handlers[page] = render; }
+  function setGuard(page, fn) { guards[page] = fn; }
 
   function pageFromHash() {
     const p = location.hash.replace('#', '');
@@ -19,6 +22,8 @@ const Nav = (() => {
 
   function show(page) {
     if (!PAGES.includes(page)) page = 'home';
+    const redirect = guards[page] ? guards[page]() : null;
+    if (redirect && PAGES.includes(redirect)) page = redirect;
     current = page;
     let title = '';
     document.querySelectorAll('.page').forEach((sec) => {
@@ -74,5 +79,5 @@ const Nav = (() => {
   function refresh() { render('data'); }
   function getCurrent() { return current; }
 
-  return { register, init, start, go, refresh, getCurrent };
+  return { register, setGuard, init, start, go, refresh, getCurrent };
 })();

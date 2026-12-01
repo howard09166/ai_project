@@ -14,6 +14,8 @@ const Expense = (() => {
   let editingId = null;
   let itemAuto = true; // 品項欄位是否為系統自動帶入（使用者手動輸入後為 false）
   let itemOwner = null; // 目前品項是在哪個類別下選的（null = 尚未選類別時輸入）
+  let invoiceFromScan = false; // 發票號碼是否由「掃描發票」帶入（決定 source 為 scan 或 manual）
+  let submitting = false;
 
   /* ---------- 初始化 ---------- */
   function init() {
@@ -40,6 +42,12 @@ const Expense = (() => {
       highlightChip();
       UI.setFieldError($('expense-form'), 'itemName', '');
     });
+    $('invoice-input').addEventListener('input', () => {
+      invoiceFromScan = false;
+      $('invoice-source-hint').textContent = '';
+      UI.setFieldError($('expense-form'), 'invoiceNumber', '');
+    });
+    $('invoice-scan').addEventListener('click', openScanDialog);
     $('expense-form').addEventListener('submit', onSubmit);
     $('expense-cancel-edit').addEventListener('click', () => {
       resetForm();
@@ -145,11 +153,49 @@ const Expense = (() => {
       categoryId: selectedCat,
       itemName: $('item-input').value.trim(),
       note: $('note-input').value.trim(),
+      storeName: $('store-input').value.trim(),
+      invoiceNumber: $('invoice-input').value,
     };
   }
 
-  function onSubmit(e) {
+  /* ---------- 掃描發票（本週先以手動輸入發票號碼替代 QR 解析） ---------- */
+  function openScanDialog() {
+    const body = document.createElement('div');
+    body.innerHTML = `
+      <p>用相機掃描發票 QR Code 的功能即將推出。目前請先輸入發票上的發票號碼（2 個英文字母加 8 位數字）。</p>
+      <label for="scan-invoice-input" class="label">發票號碼</label>
+      <input id="scan-invoice-input" data-field="scanInvoice" class="input mono" type="text" placeholder="AB12345678" autocomplete="off" autocapitalize="characters" maxlength="14">
+      <p class="field-error" data-error-for="scanInvoice"></p>`;
+    const input = body.querySelector('input');
+    input.value = $('invoice-input').value;
+    let dialog = null;
+    const apply = () => {
+      const msg = Utils.normalizeInvoice(input.value) ? Validation.invoiceNumber(input.value) : '請輸入發票號碼';
+      UI.setFieldError(body, 'scanInvoice', msg || '');
+      if (msg) { input.focus(); return; }
+      $('invoice-input').value = Utils.normalizeInvoice(input.value);
+      invoiceFromScan = true;
+      $('invoice-source-hint').textContent = '來源：掃描發票';
+      UI.setFieldError($('expense-form'), 'invoiceNumber', '');
+      dialog.close();
+    };
+    input.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') { ev.preventDefault(); apply(); }
+    });
+    dialog = UI.modal({
+      title: '掃描發票',
+      body,
+      actions: [
+        { label: '取消', className: 'btn', onClick: (close) => close() },
+        { label: '帶入發票號碼', className: 'btn btn-primary', onClick: () => apply() },
+      ],
+    });
+    setTimeout(() => input.focus(), 30);
+  }
+
+  async function onSubmit(e) {
     e.preventDefault();
+    if (submitting) return;
     const form = $('expense-form');
     const data = readForm();
     const { valid, errors } = Validation.expense(data);
@@ -162,14 +208,36 @@ const Expense = (() => {
     }
     UI.clearFieldErrors(form);
 
+    const old = editingId ? Store.getExpense(editingId) : null;
+    const invoiceNumber = Utils.normalizeInvoice(data.invoiceNumber);
+    // 編輯時保留原本的來源（語音、匯入的紀錄改了金額仍算語音、匯入）；
+    // 只有用「掃描發票」帶入號碼時才標為 scan
+    let source = invoiceFromScan ? 'scan' : 'manual';
+    if (old && InvoiceDedupe.isValidSource(old.source) && !invoiceFromScan) source = old.source;
     const record = {
       date: data.date,
       amount: Utils.round2(Number(data.amount.replace(/,/g, ''))),
       categoryId: data.categoryId,
       itemName: data.itemName,
       note: data.note,
+      storeName: data.storeName,
+      invoiceNumber,
+      source,
       paymentMethod: null, // 預留欄位
     };
+
+    // 重複入帳檢查：發票號碼重複會阻止儲存；手動新增且沒有發票號碼時，另檢查同日同金額同店家
+    submitting = true;
+    let ok = false;
+    try {
+      ok = await InvoiceDedupe.guard(record, { excludeId: editingId, checkSimilar: !editingId });
+    } finally {
+      submitting = false;
+    }
+    if (!ok) {
+      if (invoiceNumber) UI.setFieldError(form, 'invoiceNumber', '這個發票號碼已經入帳過了');
+      return;
+    }
 
     const wasEditing = Boolean(editingId);
     if (wasEditing) {
@@ -186,6 +254,7 @@ const Expense = (() => {
       // 保留類別與品項，方便連續記同一類；金額與備註清空
       $('amount-input').value = '';
       $('note-input').value = '';
+      clearInvoiceFields();
       $('date-input').value = Utils.today();
       renderItemChips();
       if (window.matchMedia('(min-width: 768px)').matches) $('amount-input').focus();
@@ -218,6 +287,13 @@ const Expense = (() => {
   }
 
   /* ---------- 重設 / 預填 / 編輯 / 刪除 ---------- */
+  function clearInvoiceFields() {
+    $('store-input').value = '';
+    $('invoice-input').value = '';
+    $('invoice-source-hint').textContent = '';
+    invoiceFromScan = false;
+  }
+
   function resetForm() {
     editingId = null;
     selectedCat = null;
@@ -226,6 +302,7 @@ const Expense = (() => {
     $('amount-input').value = '';
     $('item-input').value = '';
     $('note-input').value = '';
+    clearInvoiceFields();
     $('date-input').value = Utils.today();
     $('date-input').max = Utils.today();
     $('category-hint').textContent = '';
@@ -258,6 +335,9 @@ const Expense = (() => {
     $('amount-input').value = String(e.amount);
     $('date-input').value = e.date;
     $('note-input').value = e.note || '';
+    $('store-input').value = e.storeName || '';
+    $('invoice-input').value = e.invoiceNumber || '';
+    $('invoice-source-hint').textContent = `來源：${InvoiceDedupe.sourceLabel(e.source)}`;
     $('item-input').value = e.itemName;
     itemAuto = false;
     selectCategory(e.categoryId, { autoItem: false });

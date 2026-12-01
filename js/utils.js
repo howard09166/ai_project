@@ -70,6 +70,13 @@ const Utils = (() => {
       '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
     }[c]));
   }
+  /** 發票號碼統一格式：全形轉半形、去掉空白與連字號、轉大寫 */
+  function normalizeInvoice(value) {
+    return String(value ?? '')
+      .replace(/[Ａ-Ｚａ-ｚ０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0))
+      .replace(/[\s-]/g, '')
+      .toUpperCase();
+  }
   function randomId(len = 20, alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789') {
     const arr = new Uint32Array(len);
     crypto.getRandomValues(arr);
@@ -112,6 +119,6 @@ const Utils = (() => {
   return {
     toDateStr, today, parseDate, isValidDateStr, addDays, monthOf, currentMonth, addMonths,
     daysInMonth, monthRange, weekRange, formatMonth, formatDate, formatMoney, formatPercent,
-    round2, sum, charLength, escapeHtml, randomId, debounce, withTimeout, downloadBlob, readFileAsText,
+    round2, sum, charLength, escapeHtml, normalizeInvoice, randomId, debounce, withTimeout, downloadBlob, readFileAsText,
   };
 })();

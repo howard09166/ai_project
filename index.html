@@ -15,6 +15,7 @@
       <div class="nav-brand"><span aria-hidden="true">📒</span><span>大學生記帳本</span></div>
       <button type="button" class="nav-item" data-nav="home"><span class="nav-icon" aria-hidden="true">🏠</span><span>首頁</span></button>
       <button type="button" class="nav-item" data-nav="expense"><span class="nav-icon" aria-hidden="true">✏️</span><span>記帳</span></button>
+      <button type="button" class="nav-item" data-nav="voice"><span class="nav-icon" aria-hidden="true">🎙️</span><span>語音</span></button>
       <button type="button" class="nav-item" data-nav="stats"><span class="nav-icon" aria-hidden="true">📊</span><span>統計</span></button>
       <button type="button" class="nav-item" data-nav="report"><span class="nav-icon" aria-hidden="true">🗓️</span><span>月報</span></button>
       <button type="button" class="nav-item" data-nav="settings"><span class="nav-icon" aria-hidden="true">⚙️</span><span>設定</span></button>
@@ -25,6 +26,13 @@
         <h1 id="page-title">首頁</h1>
         <span id="sync-status" class="sync-pill" role="status">本機模式</span>
       </header>
+
+      <!-- 每日提醒橫幅（reminder.js）：今天還沒有紀錄時顯示 -->
+      <div id="reminder-banner" class="reminder-banner" role="status" hidden>
+        <span class="reminder-text">📝 今天還沒記帳喔</span>
+        <button type="button" class="btn btn-sm" data-nav="expense">記一筆</button>
+        <button type="button" id="reminder-dismiss" class="icon-btn" aria-label="關閉提醒">×</button>
+      </div>
 
       <main class="content">
         <!-- ===== 首頁 ===== -->
@@ -94,9 +102,93 @@
                 </div>
               </div>
 
+              <div class="form-row">
+                <div class="form-field">
+                  <label for="store-input" class="label">店家（選填）</label>
+                  <input id="store-input" data-field="storeName" class="input" type="text" placeholder="例如：全家、學餐" autocomplete="off">
+                  <p class="field-error" data-error-for="storeName"></p>
+                </div>
+                <div class="form-field">
+                  <label for="invoice-input" class="label">發票號碼（選填）</label>
+                  <div class="input-with-btn">
+                    <input id="invoice-input" data-field="invoiceNumber" class="input mono" type="text" placeholder="AB12345678" autocomplete="off" autocapitalize="characters" maxlength="14">
+                    <button type="button" id="invoice-scan" class="btn">📷 掃描發票</button>
+                  </div>
+                  <p id="invoice-source-hint" class="hint"></p>
+                  <p class="field-error" data-error-for="invoiceNumber"></p>
+                </div>
+              </div>
+
               <button type="submit" id="expense-submit" class="btn btn-primary btn-lg btn-block">記一筆</button>
             </div>
           </form>
+        </section>
+
+        <!-- ===== 語音記帳 ===== -->
+        <section id="page-voice" class="page" data-title="語音記帳" hidden>
+          <p class="privacy-note" role="note">🔒 語音辨識由瀏覽器提供，部分瀏覽器（如 Chrome）會將語音送至其伺服器處理。</p>
+          <div class="voice-layout">
+            <article class="card voice-card" id="voice-input-card">
+              <div id="voice-unsupported" class="notice" role="alert" hidden></div>
+              <button type="button" id="voice-mic" class="mic-btn" data-state="idle" aria-pressed="false">
+                <span class="mic-icon" aria-hidden="true">🎙️</span>
+                <span id="voice-mic-label">按一下開始說話</span>
+              </button>
+              <p id="voice-status" class="voice-status" role="status" aria-live="polite"></p>
+              <div id="voice-result" class="voice-result" role="status" hidden>
+                <p id="voice-result-text"></p>
+                <button type="button" id="voice-again" class="btn btn-primary">再說一筆</button>
+              </div>
+              <p class="muted small">一次說一句話，例如：「午餐一百二」、「昨天搭捷運 35 元」、「看電影兩百八十塊」。</p>
+              <p id="voice-quota" class="muted small"></p>
+
+              <div class="voice-manual">
+                <label for="voice-text" class="label">或直接輸入一句話</label>
+                <div class="input-with-btn">
+                  <input id="voice-text" data-field="voiceText" class="input" type="text" placeholder="例如：午餐一百二" autocomplete="off">
+                  <button type="button" id="voice-parse" class="btn">解析</button>
+                </div>
+                <p class="field-error" data-error-for="voiceText"></p>
+                <button type="button" class="btn btn-text" data-nav="expense">改用一般記帳表單 →</button>
+              </div>
+            </article>
+
+            <!-- 確認畫面：確認前不會寫入任何資料 -->
+            <article class="card" id="voice-confirm-card" hidden>
+              <h2>確認這筆紀錄</h2>
+              <p class="muted small">聽到的內容：「<span id="voice-heard"></span>」</p>
+              <p class="notice small">尚未入帳。請確認內容，需要時直接修改，再按「確認入帳」。</p>
+              <p id="voice-missing" class="hint"></p>
+              <form id="voice-form" novalidate>
+                <div class="form-row">
+                  <div class="form-field">
+                    <label for="voice-date" class="label">日期</label>
+                    <input id="voice-date" data-field="date" class="input" type="date">
+                    <p class="field-error" data-error-for="date"></p>
+                  </div>
+                  <div class="form-field">
+                    <label for="voice-amount" class="label">金額（NT$）</label>
+                    <input id="voice-amount" data-field="amount" class="input" type="text" inputmode="decimal" autocomplete="off" placeholder="例如 120">
+                    <p class="field-error" data-error-for="amount"></p>
+                  </div>
+                  <div class="form-field">
+                    <label for="voice-category" class="label">類別</label>
+                    <select id="voice-category" data-field="categoryId" class="input"></select>
+                    <p class="field-error" data-error-for="categoryId"></p>
+                  </div>
+                  <div class="form-field">
+                    <label for="voice-item" class="label">品項</label>
+                    <input id="voice-item" data-field="itemName" class="input" type="text" autocomplete="off" placeholder="例如 午餐">
+                    <p class="field-error" data-error-for="itemName"></p>
+                  </div>
+                </div>
+                <div class="btn-row">
+                  <button type="button" id="voice-cancel" class="btn">取消</button>
+                  <button type="submit" id="voice-confirm" class="btn btn-primary">確認入帳</button>
+                </div>
+              </form>
+            </article>
+          </div>
         </section>
 
         <!-- ===== 統計 ===== -->
@@ -129,6 +221,10 @@
             <article class="card span-2">
               <h2>類別統計 <small class="muted">點擊類別可展開明細</small></h2>
               <div id="stats-categories"></div>
+            </article>
+            <article class="card span-2">
+              <h2>已入帳發票 <small class="muted">所有含發票號碼的紀錄（不受上方期間篩選影響）</small></h2>
+              <div id="stats-invoices"></div>
             </article>
           </div>
         </section>
@@ -174,6 +270,33 @@
               </div>
             </article>
 
+            <article class="card" id="plan-card"></article>
+
+            <article class="card" id="reminder-card">
+              <h2>⏰ 每日提醒</h2>
+              <label class="switch-row" for="reminder-enabled">
+                <input type="checkbox" id="reminder-enabled">
+                <span>開啟每日記帳提醒</span>
+              </label>
+              <div class="form-row form-row-inline">
+                <label for="reminder-time" class="label inline">提醒時間</label>
+                <input type="time" id="reminder-time" data-field="reminderTime" class="input input-auto" value="21:00">
+              </div>
+              <p class="field-error" data-error-for="reminderTime"></p>
+              <p id="notify-status" class="muted small"></p>
+              <button type="button" id="notify-permission" class="btn" hidden>允許瀏覽器通知</button>
+              <p class="muted small">開啟網頁時，若今天還沒有紀錄，會在頁面上方提醒。允許通知後，到了提醒時間且網頁開著時也會跳出通知。</p>
+            </article>
+
+            <article class="card" id="voice-settings-card">
+              <h2>🔊 語音播報</h2>
+              <label class="switch-row" for="voice-announce-toggle">
+                <input type="checkbox" id="voice-announce-toggle">
+                <span>語音記帳入帳後，播報結果與剩餘預算</span>
+              </label>
+              <p id="voice-announce-hint" class="muted small"></p>
+            </article>
+
             <article class="card" id="pairing-card">
               <h2>📱 用手機記帳</h2>
               <p class="muted">在電腦上產生 QR Code，用手機掃描後即可共用同一份記帳資料。配對碼 5 分鐘內有效，且只能使用一次。</p>
@@ -200,9 +323,11 @@
               <button type="button" class="btn" data-nav="bank">連結銀行帳戶</button>
             </article>
 
+            <article class="card" id="account-card"></article>
+
             <article class="card span-2" id="csv-card">
               <h2>📄 匯入對帳單（CSV）</h2>
-              <p class="muted">CSV 需包含「日期、金額、說明」三個欄位（可有標題列）。上傳後逐筆選擇類別再入帳。</p>
+              <p class="muted">CSV 需包含「日期、金額、說明」三個欄位（可有標題列），可另加「發票號碼」欄位。上傳後逐筆選擇類別再入帳；已入帳過的發票號碼會自動略過。</p>
               <div class="form-row form-row-inline">
                 <label class="label inline" for="csv-encoding">檔案編碼</label>
                 <select id="csv-encoding" class="input input-auto">
@@ -224,13 +349,17 @@
               </div>
               <p class="muted small">匯入備份與載入示範資料都會取代目前資料，執行前會再次確認。</p>
             </article>
-
-            <article class="card" id="account-card"></article>
           </div>
         </section>
 
         <!-- ===== 銀行連結（即將推出） ===== -->
         <section id="page-bank" class="page" data-title="連結銀行帳戶" data-nav-parent="settings" hidden></section>
+
+        <!-- ===== 室友分帳（進階版，佔位頁） ===== -->
+        <section id="page-roommate" class="page" data-title="室友分帳" data-nav-parent="settings" hidden></section>
+
+        <!-- ===== 付費牆 / 方案比較 ===== -->
+        <section id="page-paywall" class="page" data-title="方案" data-nav-parent="settings" hidden></section>
       </main>
     </div>
   </div>
@@ -258,10 +387,14 @@
   <script src="js/ui.js"></script>               <!-- 提示、loading、對話框等共用 UI -->
   <script src="js/charts.js"></script>           <!-- Chart.js 圓餅圖封裝 -->
   <script src="js/storage.js"></script>          <!-- 資料層：localStorage + Firestore 同步 -->
+  <script src="js/invoice-dedupe.js"></script>   <!-- 發票 / 重複入帳檢查（所有新增入口共用） -->
   <script src="js/auth.js"></script>             <!-- Firebase 初始化與匿名登入 -->
   <script src="js/nav.js"></script>              <!-- 頁面切換 -->
+  <script src="js/subscription.js"></script>     <!-- 訂閱方案、功能開關、付費牆 -->
   <script src="js/budget.js"></script>           <!-- 月預算計算與設定表單 -->
   <script src="js/expense.js"></script>          <!-- 快速記帳、編輯、刪除 -->
+  <script src="js/voice.js"></script>            <!-- 語音記帳：辨識、規則解析、確認、播報 -->
+  <script src="js/reminder.js"></script>         <!-- 每日記帳提醒（站內橫幅 + 瀏覽器通知） -->
   <script src="js/achievements.js"></script>     <!-- 連續天數、徽章 -->
   <script src="js/home.js"></script>             <!-- 首頁摘要 -->
   <script src="js/stats.js"></script>            <!-- 品項統計 -->
@@ -269,6 +402,7 @@
   <script src="js/share.js"></script>            <!-- 分享卡片 -->
   <script src="js/pairing.js"></script>          <!-- QR Code 手機配對 -->
   <script src="js/bank.js"></script>             <!-- 銀行連結（即將推出頁） -->
+  <script src="js/roommate.js"></script>         <!-- 室友分帳（進階版佔位頁） -->
   <script src="js/csv-import.js"></script>       <!-- CSV 對帳單匯入 -->
   <script src="js/backup.js"></script>           <!-- JSON 備份匯出 / 匯入 -->
   <script src="js/demo-data.js"></script>        <!-- 示範資料產生 -->

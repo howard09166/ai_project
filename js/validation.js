@@ -45,6 +45,21 @@ const Validation = (() => {
     return null;
   }
 
+  /** 發票號碼（選填）：台灣統一發票為 2 個英文字母 + 8 位數字 */
+  function invoiceNumber(value) {
+    const s = Utils.normalizeInvoice(value);
+    if (!s) return null;
+    if (!/^[A-Z]{2}\d{8}$/.test(s)) return '發票號碼格式為 2 個英文字母加 8 位數字，例如 AB12345678';
+    return null;
+  }
+
+  /** 店家（選填） */
+  function storeName(value) {
+    const len = Utils.charLength(String(value ?? '').trim());
+    if (len > 30) return `店家名稱最多 30 字（目前 ${len} 字）`;
+    return null;
+  }
+
   /** 驗證一筆支出，回傳 { valid, errors: { 欄位: 訊息 } } */
   function expense(data) {
     const errors = {};
@@ -54,6 +69,8 @@ const Validation = (() => {
       categoryId: category(data.categoryId),
       itemName: itemName(data.itemName),
       note: note(data.note),
+      invoiceNumber: invoiceNumber(data.invoiceNumber),
+      storeName: storeName(data.storeName),
     };
     Object.entries(checks).forEach(([k, msg]) => { if (msg) errors[k] = msg; });
     return { valid: Object.keys(errors).length === 0, errors };
@@ -89,5 +106,5 @@ const Validation = (() => {
     return { valid: true, total, message: '' };
   }
 
-  return { amount, date, category, itemName, note, expense, budget, allocationPercents };
+  return { amount, date, category, itemName, note, invoiceNumber, storeName, expense, budget, allocationPercents };
 })();
