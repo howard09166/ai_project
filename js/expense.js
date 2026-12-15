@@ -194,6 +194,7 @@ const Expense = (() => {
       UI.setFieldError(body, 'scanInvoice', msg || '');
       if (msg) { input.focus(); return; }
       $('invoice-input').value = Utils.normalizeInvoice(input.value);
+      openMore();
       invoiceFromScan = true;
       $('invoice-source-hint').textContent = '來源：掃描發票';
       UI.setFieldError($('expense-form'), 'invoiceNumber', '');
@@ -220,6 +221,7 @@ const Expense = (() => {
     const data = readForm();
     const { valid, errors } = Validation.expense(data);
     if (!valid) {
+      if (['date', 'note', 'storeName', 'invoiceNumber'].some((k) => errors[k])) openMore();
       UI.showFieldErrors(form, errors);
       UI.toast(Object.values(errors)[0], 'warn');
       const first = form.querySelector('[aria-invalid="true"]');
@@ -259,7 +261,7 @@ const Expense = (() => {
       submitting = false;
     }
     if (!ok) {
-      if (invoiceNumber) UI.setFieldError(form, 'invoiceNumber', '這個發票號碼已經入帳過了');
+      if (invoiceNumber) { openMore(); UI.setFieldError(form, 'invoiceNumber', '這個發票號碼已經入帳過了'); }
       return;
     }
 
@@ -311,6 +313,9 @@ const Expense = (() => {
   }
 
   /* ---------- 重設 / 預填 / 編輯 / 刪除 ---------- */
+  /** 「更多選項」（日期、備註、店家、發票）預設收起，有內容或有錯誤時展開 */
+  function openMore() { $('expense-more').open = true; }
+
   function clearInvoiceFields() {
     $('store-input').value = '';
     $('invoice-input').value = '';
@@ -368,6 +373,7 @@ const Expense = (() => {
     itemAuto = false;
     selectCategory(e.categoryId, { autoItem: false });
     setMeal(e.mealType || '');
+    if (e.date !== Utils.today() || e.note || e.storeName || e.invoiceNumber) openMore();
     $('expense-mode').hidden = false;
     $('expense-submit').textContent = '儲存修改';
     $('expense-banner').hidden = true;

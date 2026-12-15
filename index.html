@@ -10,16 +10,24 @@
 </head>
 <body>
   <div class="app">
-    <!-- 導覽列：手機為底部導覽列，電腦為左側 sidebar（由 style.css 的 @media 切換） -->
-    <nav class="nav" aria-label="主要導覽">
-      <div class="nav-brand"><span aria-hidden="true">📒</span><span>大學生記帳本</span></div>
-      <button type="button" class="nav-item" data-nav="home"><span class="nav-icon" aria-hidden="true">🏠</span><span>首頁</span></button>
-      <button type="button" class="nav-item" data-nav="expense"><span class="nav-icon" aria-hidden="true">✏️</span><span>記帳</span></button>
-      <button type="button" class="nav-item" data-nav="voice"><span class="nav-icon" aria-hidden="true">🎙️</span><span>語音</span></button>
-      <button type="button" class="nav-item" data-nav="stats"><span class="nav-icon" aria-hidden="true">📊</span><span>統計</span></button>
-      <button type="button" class="nav-item" data-nav="report"><span class="nav-icon" aria-hidden="true">🗓️</span><span>月報</span></button>
-      <button type="button" class="nav-item" data-nav="settings"><span class="nav-icon" aria-hidden="true">⚙️</span><span>設定</span></button>
+    <!-- 導覽列：電腦為左側 sidebar（可收起成圖示列）；手機為底部導覽列，次要頁面收在「更多」抽屜（layout.js） -->
+    <nav class="nav" id="app-nav" aria-label="主要導覽">
+      <div class="nav-head">
+        <div class="nav-brand"><span aria-hidden="true">📒</span><span class="nav-label">大學生記帳本</span></div>
+        <button type="button" id="nav-collapse" class="icon-btn nav-collapse" aria-label="收起側欄" aria-expanded="true" title="收起側欄">«</button>
+      </div>
+      <button type="button" class="nav-item" data-nav="home" title="首頁"><span class="nav-icon" aria-hidden="true">🏠</span><span class="nav-label">首頁</span></button>
+      <button type="button" class="nav-item" data-nav="expense" title="記帳"><span class="nav-icon" aria-hidden="true">✏️</span><span class="nav-label">記帳</span></button>
+      <button type="button" class="nav-item" data-nav="voice" title="語音記帳"><span class="nav-icon" aria-hidden="true">🎙️</span><span class="nav-label">語音</span></button>
+      <button type="button" class="nav-item" data-nav="assistant" title="AI 助理"><span class="nav-icon" aria-hidden="true">🤖</span><span class="nav-label">AI 助理</span></button>
+      <button type="button" class="nav-item nav-secondary" data-nav="stats" title="統計"><span class="nav-icon" aria-hidden="true">📊</span><span class="nav-label">統計</span></button>
+      <button type="button" class="nav-item nav-secondary" data-nav="report" title="月報"><span class="nav-icon" aria-hidden="true">🗓️</span><span class="nav-label">月報</span></button>
+      <button type="button" class="nav-item nav-secondary" data-nav="wishlist" title="願望清單"><span class="nav-icon" aria-hidden="true">🎁</span><span class="nav-label">願望清單</span></button>
+      <button type="button" class="nav-item nav-secondary" data-nav="roommate" title="室友分帳"><span class="nav-icon" aria-hidden="true">👥</span><span class="nav-label">室友分帳</span></button>
+      <button type="button" class="nav-item nav-secondary" data-nav="settings" title="設定"><span class="nav-icon" aria-hidden="true">⚙️</span><span class="nav-label">設定</span></button>
+      <button type="button" id="nav-more" class="nav-item nav-more" aria-expanded="false" aria-controls="app-nav"><span class="nav-icon" aria-hidden="true">☰</span><span class="nav-label">更多</span></button>
     </nav>
+    <div id="nav-backdrop" class="nav-backdrop" hidden></div>
 
     <div class="main">
       <header class="topbar">
@@ -110,6 +118,8 @@
                 <p class="field-error" data-error-for="mealType"></p>
               </div>
 
+              <details id="expense-more" class="more-fields">
+                <summary>更多選項（日期、備註、店家、發票）</summary>
               <div class="form-row">
                 <div class="form-field">
                   <label for="date-input" class="label">日期</label>
@@ -139,6 +149,7 @@
                   <p class="field-error" data-error-for="invoiceNumber"></p>
                 </div>
               </div>
+              </details>
 
               <button type="submit" id="expense-submit" class="btn btn-primary btn-lg btn-block">記一筆</button>
             </div>
@@ -151,26 +162,43 @@
           <div class="voice-layout">
             <article class="card voice-card" id="voice-input-card">
               <div id="voice-unsupported" class="notice" role="alert" hidden></div>
+              <div class="segmented voice-mode" role="group" aria-label="語音記帳模式">
+                <button type="button" class="seg-btn" data-voice-mode="single">一筆一筆記</button>
+                <button type="button" class="seg-btn" data-voice-mode="day">描述一整天</button>
+              </div>
               <button type="button" id="voice-mic" class="mic-btn" data-state="idle" aria-pressed="false">
                 <span class="mic-icon" aria-hidden="true">🎙️</span>
                 <span id="voice-mic-label">按一下開始說話</span>
               </button>
+              <p id="voice-live" class="voice-live" aria-live="polite" hidden></p>
               <p id="voice-status" class="voice-status" role="status" aria-live="polite"></p>
               <div id="voice-result" class="voice-result" role="status" hidden>
                 <p id="voice-result-text"></p>
                 <button type="button" id="voice-again" class="btn btn-primary">再說一筆</button>
               </div>
-              <p class="muted small">一次說一句話，例如：「午餐一百二」、「昨天搭捷運 35 元」、「看電影兩百八十塊」。</p>
+              <p id="voice-mode-hint" class="muted small"></p>
               <p id="voice-quota" class="muted small"></p>
 
               <div class="voice-manual">
-                <label for="voice-text" class="label">或直接輸入一句話</label>
+                <label for="voice-text" id="voice-text-label" class="label">或直接輸入一句話</label>
                 <div class="input-with-btn">
-                  <input id="voice-text" data-field="voiceText" class="input" type="text" placeholder="例如：午餐一百二" autocomplete="off">
+                  <textarea id="voice-text" data-field="voiceText" class="input voice-textarea" rows="1" placeholder="例如：午餐一百二" autocomplete="off"></textarea>
                   <button type="button" id="voice-parse" class="btn">解析</button>
                 </div>
                 <p class="field-error" data-error-for="voiceText"></p>
                 <button type="button" class="btn btn-text" data-nav="expense">改用一般記帳表單 →</button>
+              </div>
+            </article>
+
+            <!-- 描述一整天：自動記錄的結果（每筆可復原，判斷不出來的可補記） -->
+            <article class="card" id="voice-day-card" hidden>
+              <h2 id="voice-day-title"></h2>
+              <p class="muted small">聽到的內容：「<span id="voice-day-heard"></span>」</p>
+              <ul id="voice-day-list" class="bill-list"></ul>
+              <div id="voice-day-skipped"></div>
+              <div class="btn-row">
+                <button type="button" id="voice-day-undo-all" class="btn">全部復原</button>
+                <button type="button" id="voice-day-done" class="btn btn-primary">完成</button>
               </div>
             </article>
 
@@ -220,6 +248,24 @@
                 </div>
               </form>
             </article>
+          </div>
+        </section>
+
+        <!-- ===== AI 助理（assistant.js，規則式，不連外部 AI） ===== -->
+        <section id="page-assistant" class="page" data-title="AI 助理" hidden>
+          <div class="assistant">
+            <div class="assistant-head">
+              <p class="privacy-note">🤖 助理在你的瀏覽器裡分析記帳資料並回答，不會把資料傳到外部 AI 服務。</p>
+              <button type="button" id="assistant-clear" class="btn btn-sm btn-text">清除對話</button>
+            </div>
+            <div id="assistant-log" class="assistant-log card" role="log" aria-live="polite" aria-label="對話紀錄"></div>
+            <div id="assistant-suggest" class="chips assistant-suggest" aria-label="建議問題"></div>
+            <form id="assistant-form" class="assistant-form" novalidate>
+              <label for="assistant-input" class="sr-only">輸入問題</label>
+              <input id="assistant-input" class="input" type="text" placeholder="問問看：這個月花最多的是什麼？" autocomplete="off">
+              <button type="button" id="assistant-mic" class="btn" aria-label="用說的問" aria-pressed="false" hidden>🎙️</button>
+              <button type="submit" class="btn btn-primary">送出</button>
+            </form>
           </div>
         </section>
 
@@ -421,10 +467,10 @@
         <section id="page-bank" class="page" data-title="連結銀行帳戶" data-nav-parent="settings" hidden></section>
 
         <!-- ===== 室友分帳（進階版，佔位頁） ===== -->
-        <section id="page-roommate" class="page" data-title="室友分帳" data-nav-parent="settings" hidden></section>
+        <section id="page-roommate" class="page" data-title="室友分帳" hidden></section>
 
         <!-- ===== 願望清單（wishlist.js） ===== -->
-        <section id="page-wishlist" class="page" data-title="願望清單" data-nav-parent="home" hidden>
+        <section id="page-wishlist" class="page" data-title="願望清單" hidden>
           <div class="grid grid-2">
             <article class="card">
               <h2>新增願望</h2>
@@ -495,12 +541,14 @@
   <script src="js/invoice-dedupe.js"></script>   <!-- 發票 / 重複入帳檢查（所有新增入口共用） -->
   <script src="js/auth.js"></script>             <!-- Firebase 初始化與匿名登入 -->
   <script src="js/nav.js"></script>              <!-- 頁面切換 -->
+  <script src="js/layout.js"></script>           <!-- 版面：側欄收起、手機抽屜、設定卡片收合 -->
   <script src="js/subscription.js"></script>     <!-- 訂閱方案、功能開關、付費牆 -->
   <script src="js/budget.js"></script>           <!-- 月預算計算與設定表單 -->
   <script src="js/meal-budget.js"></script>      <!-- 每餐可用金額、平均每餐價格、每餐警告 -->
   <script src="js/work-equivalent.js"></script>  <!-- 打工時間換算 -->
   <script src="js/expense.js"></script>          <!-- 快速記帳、編輯、刪除 -->
-  <script src="js/voice.js"></script>            <!-- 語音記帳：辨識、規則解析、確認、播報 -->
+  <script src="js/voice.js"></script>            <!-- 語音記帳：辨識、規則解析、確認 / 整天描述自動記帳、播報 -->
+  <script src="js/assistant.js"></script>        <!-- AI 助理：規則式問答與省錢建議（不連外部 AI） -->
   <script src="js/reminder.js"></script>         <!-- 每日記帳提醒（站內橫幅 + 瀏覽器通知） -->
   <script src="js/achievements.js"></script>     <!-- 連續天數、徽章 -->
   <script src="js/home.js"></script>             <!-- 首頁摘要 -->

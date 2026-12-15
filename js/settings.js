@@ -25,6 +25,7 @@ const Settings = (() => {
     Voice.renderSettings();
     Pairing.renderStatus();
     renderAccount();
+    Layout.decorateSettings(); // 設定卡片可收合，讓設定頁更精簡
   }
 
   function renderAccount() {

@@ -14,6 +14,7 @@ const App = (() => {
     Nav.register('home', Home.render);
     Nav.register('expense', Expense.render);
     Nav.register('voice', Voice.render);
+    Nav.register('assistant', Assistant.render);
     Nav.register('stats', Stats.render);
     Nav.register('report', Report.render);
     Nav.register('settings', Settings.render);
@@ -27,9 +28,10 @@ const App = (() => {
 
   async function start() {
     Nav.init();
+    Layout.init();
     registerPages();
     [Expense, Voice, Stats, Report, Budget, Pairing, CsvImport, Backup, DemoData, Subscription, Reminder,
-      WorkEquivalent, MealBudget, Wishlist, Settings]
+      WorkEquivalent, MealBudget, Wishlist, Assistant, Settings]
       .forEach((m) => m.init());
     Store.onStatus(UI.renderSyncStatus);
     Store.onChange(onDataChange);

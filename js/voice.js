@@ -6,7 +6,9 @@
  * ⚠️ 不呼叫任何付費 API 或 AI 模型：
  *   - 辨識只用瀏覽器內建的 SpeechRecognition / webkitSpeechRecognition。
  *   - 解析只用正規表示式與關鍵字對應；判斷不出來的欄位一律留空，由使用者補填，不猜測。
- *   - 解析結果一定先顯示在確認畫面，使用者按「確認入帳」後才寫入資料（Firestore）。
+ *   - 「一筆一筆記」模式：解析結果先顯示在確認畫面，使用者按「確認入帳」後才寫入資料。
+ *   - 「描述一整天」模式：一段話拆成多筆花費，判斷得出金額與類別的自動入帳，
+ *     每一筆都可以復原；判斷不出來的列出來讓使用者補記，不猜測。
  */
 const Voice = (() => {
   const $ = (id) => document.getElementById(id);
@@ -53,9 +55,18 @@ const Voice = (() => {
   ];
   // 句首 / 句尾常見的贅字（只在開頭、結尾移除，避免誤刪品項中的字）
   const LEADING = ['幫我記', '記一筆', '幫我', '我今天', '我剛剛', '我', '剛剛', '剛才', '總共', '一共', '花了', '花', '付了', '付',
-    '買了', '買', '吃了', '吃', '喝了', '喝', '搭了', '搭', '坐了', '坐', '去了', '去', '看了', '看', '用了', '用', '了', '的'];
+    '買了', '買', '吃了', '吃', '喝了', '喝', '搭了', '搭', '坐了', '坐', '去了', '去', '看了', '看', '用了', '用', '了', '的',
+    '然後', '接著', '之後', '後來', '再來', '還有', '另外', '最後', '又', '再', '還', '就', '也', '先', '有'];
   const TRAILING = ['總共', '一共', '大概', '左右', '差不多', '花了', '付了', '元整', '塊錢', '元', '塊', '錢', '了', '的',
-    '喔', '啊', '吧', '耶', '呢', '囉'];
+    '喔', '啊', '吧', '耶', '呢', '囉', '回家', '回宿舍', '去學校', '上課', '上班'];
+  // 句中的時段與同行者（「中午跟朋友吃拉麵」→ 拉麵）；時段也用來推測餐別
+  const TIME_WORDS = [
+    { re: /早上|早晨|一早/g, meal: 'breakfast' },
+    { re: /中午/g, meal: 'lunch' },
+    { re: /晚上|傍晚/g, meal: 'dinner' },
+    { re: /下午|半夜|深夜|宵夜時/g, meal: '' },
+  ];
+  const COMPANION_RE = /(跟|和|與|陪)(朋友|同學|室友|家人|爸媽|男友|女友|男朋友|女朋友|同事|社團)(們)?(一起)?|一起/g;
 
   /** 中文數字轉數字：一百二 → 120、兩百三十 → 230、一千五 → 1500、一萬二 → 12000、一百零五 → 105 */
   function chineseToNumber(str) {
@@ -199,15 +210,24 @@ const Voice = (() => {
    * 解析一句話。無法判斷的欄位留空。
    * @returns {{ date: string, amount: number|null, categoryId: string, itemName: string, missing: string[] }}
    */
-  function parse(input) {
+  function parse(input, opts = {}) {
     let text = normalizeText(input);
-    // 日期：今天 / 昨天 / 前天；沒提到就是今天
-    let date = Utils.today();
+    // 日期：今天 / 昨天 / 前天；沒提到就是今天（整段描述時由 parseDay 傳入整段的日期）
+    let date = opts.defaultDate || Utils.today();
     DATE_WORDS.forEach(({ re, offset }) => {
       if (re.test(text)) date = Utils.addDays(Utils.today(), offset);
       re.lastIndex = 0;
       text = text.replace(re, ' ');
     });
+
+    // 時段（早上 / 中午 / 晚上）只用來推測餐別，同行者不算品項
+    let timeMeal = '';
+    TIME_WORDS.forEach(({ re, meal }) => {
+      if (re.test(text) && !timeMeal) timeMeal = meal;
+      re.lastIndex = 0;
+      text = text.replace(re, ' ');
+    });
+    text = text.replace(COMPANION_RE, ' ');
 
     const amount = findAmount(text);
     let rest = amount ? `${text.slice(0, amount.start)} ${text.slice(amount.end)}` : text;
@@ -224,13 +244,79 @@ const Voice = (() => {
       amount: amount ? amount.value : null,
       categoryId: cat ? cat.categoryId : '',
       itemName,
-      mealType: findMealType(input),
+      mealType: findMealType(input) || timeMeal,
     };
-    // 說了早餐 / 午餐 / 晚餐但判斷不出類別時，類別視為食品與飲料
-    if (result.mealType && !result.categoryId) result.categoryId = 'food_drink';
+    // 說了早餐 / 午餐 / 晚餐但判斷不出類別時，類別視為食品與飲料（只靠時段推測的不算）
+    if (findMealType(input) && !result.categoryId) result.categoryId = 'food_drink';
     if (result.categoryId !== 'food_drink') result.mealType = '';
     result.missing = ['amount', 'categoryId', 'itemName'].filter((k) => result[k] === null || result[k] === '');
     return result;
+  }
+
+  /** 依序列出句中所有「明確的」金額（有單位、阿拉伯數字或多字中文數字），用來切分整段描述 */
+  function findAmounts(text) {
+    const out = [];
+    let m;
+    NUMBER_RE.lastIndex = 0;
+    while ((m = NUMBER_RE.exec(text))) {
+      const raw = m[0];
+      const start = m.index;
+      let end = start + raw.length;
+      const after = text.slice(end);
+      if (MEASURE_RE.test(after) || /第\s*$/.test(text.slice(0, start))) continue;
+      const isArabic = /^\d/.test(raw);
+      const value = isArabic ? Number(raw) : chineseToNumber(raw);
+      if (!isFinite(value) || value <= 0) continue;
+      const unit = after.match(CURRENCY_RE);
+      if (unit) end += unit[0].length;
+      if (!isArabic && !unit && !(/[十百千萬]/.test(raw) || raw.length >= 2)) continue;
+      out.push({ start, end });
+    }
+    return out;
+  }
+
+  /**
+   * 解析一整段描述（例如「早上吃蛋餅三十五，中午跟朋友吃拉麵一百八，然後搭捷運二十五」），拆成多筆。
+   * 切分依據：標點、「然後 / 接著…」、時段詞（早上 / 中午 / 晚上…），以及同一段裡有好幾個金額時的金額位置。
+   * @returns {Array<{ segment: string, parsed: object }>} 每一段與它的解析結果（parse 的格式）
+   */
+  function parseDay(input) {
+    let text = normalizeText(input);
+    // 整段的日期（例如開頭說「昨天」）套用到每一段；個別段落有自己的日期詞時以段落為準
+    let defaultDate = Utils.today();
+    for (const { re, offset } of DATE_WORDS) {
+      re.lastIndex = 0;
+      if (re.test(text)) { defaultDate = Utils.addDays(Utils.today(), offset); re.lastIndex = 0; break; }
+      re.lastIndex = 0;
+    }
+    text = text
+      .replace(/(然後|接著|之後|後來|再來|還有|另外|最後|接下來)/g, '\n')
+      .replace(/(早上|早晨|中午|下午|傍晚|晚上|半夜|深夜)/g, '\n$1');
+    const parts = text.split(/[\n，。,.!！?？；;、]+/).map((x) => x.trim()).filter(Boolean);
+    const segments = [];
+    parts.forEach((part) => {
+      const amts = findAmounts(part);
+      if (amts.length <= 1) { segments.push(part); return; }
+      // 同一段有多個金額：在每個金額後面切開（最後一個金額之後的字併入最後一段）
+      let from = 0;
+      amts.forEach((a, i) => {
+        const to = i === amts.length - 1 ? part.length : a.end;
+        segments.push(part.slice(from, to).trim());
+        from = to;
+      });
+    });
+    return segments.filter((seg) => seg.replace(/[\s]/g, '').length > 0)
+      .map((segment) => ({ segment, parsed: parse(segment, { defaultDate }) }))
+      // 有金額的片段一律列出；沒有金額的只在像是消費時列出（例如「買了衛生紙」），
+      // 單純描述活動的片段（「今天天氣很好」「去圖書館讀書」）不列出
+      .filter(({ segment, parsed }) => parsed.amount !== null
+        || (parsed.categoryId && /買|吃|喝|搭|坐|繳|付|花|訂|儲值|加油|看電影/.test(segment)));
+  }
+
+  /** 給 AI 助理使用：從一句話找出類別 id（找不到時回傳 ''） */
+  function matchCategory(text) {
+    const c = findCategory(normalizeText(text));
+    return c ? c.categoryId : '';
   }
 
   /* =========================================================
@@ -289,11 +375,27 @@ const Voice = (() => {
   let inputMode = 'voice'; // 目前確認畫面的資料來自 voice（說的）或 text（打字的）
   let confirming = false;
   let saving = false;
+  const MODE_KEY = 'sbk:voiceMode';
+  let mode = 'single';        // single = 一筆一筆記（確認後入帳）；day = 描述一整天（自動入帳）
+  let dayFinal = '';          // 整天模式累積的辨識文字
+  let dayInputMode = 'voice'; // 整天模式這次的來源：voice（說的）或 text（打字的）
+  let daySkipped = [];        // 整天模式判斷不出來、等待補記的片段
+  let fixingIndex = -1;       // 正在補記第幾個片段（-1 = 不是補記）
+  try { if (localStorage.getItem(MODE_KEY) === 'day') mode = 'day'; } catch (err) { /* 忽略 */ }
 
   const MIC_LABELS = {
     idle: '按一下開始說話',
     listening: '聆聽中…（說完會自動停止，或再按一下）',
     processing: '處理中…',
+  };
+  const DAY_MIC_LABELS = {
+    idle: '按一下開始描述今天',
+    listening: '聆聽中…說完按一下結束',
+    processing: '分析中…',
+  };
+  const MODE_HINTS = {
+    single: '一次說一句，例如「午餐一百二」、「昨天搭捷運 35 元」。解析後先確認，再入帳。',
+    day: '說出今天做了什麼，例如「早上吃蛋餅三十五，中午跟朋友吃拉麵一百八，然後搭捷運二十五」。聽得出金額與類別的花費會自動記帳，每一筆都可以復原。',
   };
 
   const ERROR_MESSAGES = {
@@ -312,7 +414,7 @@ const Voice = (() => {
     const btn = $('voice-mic');
     btn.dataset.state = state;
     btn.setAttribute('aria-pressed', String(state === 'listening'));
-    $('voice-mic-label').textContent = MIC_LABELS[state];
+    $('voice-mic-label').textContent = (mode === 'day' ? DAY_MIC_LABELS : MIC_LABELS)[state];
     btn.disabled = state === 'processing';
   }
 
@@ -359,10 +461,14 @@ const Voice = (() => {
     $('voice-result').hidden = true;
     recognition = new Recognition();
     recognition.lang = 'zh-TW';
-    recognition.continuous = false;      // 每次只辨識一句話
-    recognition.interimResults = false;
     recognition.maxAlternatives = 1;
     recognition.onstart = () => setMicState('listening');
+    if (mode === 'day') {
+      startDayListening();
+      return;
+    }
+    recognition.continuous = false;      // 一筆模式：每次只辨識一句話
+    recognition.interimResults = false;
     recognition.onaudioend = () => { if (!gotResult && !hadError) setMicState('processing'); };
     recognition.onresult = (e) => {
       gotResult = true;
@@ -393,15 +499,176 @@ const Voice = (() => {
     }
   }
 
+  /** 整天模式：連續辨識，邊說邊顯示文字，結束後一次分析 */
+  function startDayListening() {
+    dayFinal = '';
+    $('voice-live').textContent = '';
+    $('voice-live').hidden = false;
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.onresult = (e) => {
+      let interim = '';
+      for (let i = e.resultIndex; i < e.results.length; i += 1) {
+        const r = e.results[i];
+        const t = r && r[0] ? r[0].transcript : '';
+        if (r.isFinal) dayFinal += `${t}，`;
+        else interim += t;
+      }
+      gotResult = Boolean(dayFinal.trim());
+      $('voice-live').textContent = dayFinal + interim;
+    };
+    recognition.onerror = (e) => {
+      if (e.error === 'aborted' || e.error === 'no-speech') return;
+      hadError = true;
+      setStatus(ERROR_MESSAGES[e.error] || '語音辨識失敗，請再試一次，或改用下方的文字輸入。', 'warn');
+    };
+    recognition.onend = () => {
+      recognition = null;
+      $('voice-live').hidden = true;
+      setMicState('idle');
+      if (dayFinal.trim()) processDay(dayFinal, 'voice');
+      else if (!hadError) setStatus('沒有辨識到內容，請再試一次或改用文字輸入。', 'warn');
+    };
+    try {
+      recognition.start();
+    } catch (err) {
+      console.warn(err);
+      setStatus('無法啟動語音辨識，請重新整理頁面後再試。', 'warn');
+      setMicState('idle');
+    }
+  }
+
   function parseTypedText() {
     const value = $('voice-text').value.trim();
     if (!value) {
-      UI.setFieldError($('voice-input-card'), 'voiceText', '請先輸入一句話，例如：午餐一百二');
+      UI.setFieldError($('voice-input-card'), 'voiceText', mode === 'day'
+        ? '請先輸入一段話，例如：早上蛋餅三十五，中午拉麵一百八'
+        : '請先輸入一句話，例如：午餐一百二');
       $('voice-text').focus();
       return;
     }
     UI.setFieldError($('voice-input-card'), 'voiceText', '');
-    showConfirm(value, 'text');
+    if (mode === 'day') processDay(value, 'text');
+    else showConfirm(value, 'text');
+  }
+
+  /* ---------- 模式切換 ---------- */
+  function setMode(next) {
+    if (micState !== 'idle' || confirming) return;
+    mode = next === 'day' ? 'day' : 'single';
+    try { localStorage.setItem(MODE_KEY, mode); } catch (err) { /* 忽略 */ }
+    document.querySelectorAll('[data-voice-mode]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.voiceMode === mode)));
+    $('voice-mode-hint').textContent = MODE_HINTS[mode];
+    $('voice-text-label').textContent = mode === 'day' ? '或直接輸入一段話' : '或直接輸入一句話';
+    $('voice-text').placeholder = mode === 'day' ? '例如：早上蛋餅三十五，中午拉麵一百八，晚上搭捷運二十五' : '例如：午餐一百二';
+    $('voice-text').rows = mode === 'day' ? 3 : 1;
+    $('voice-parse').textContent = mode === 'day' ? '分析並記帳' : '解析';
+    setMicState('idle');
+  }
+
+  /* ---------- 整天模式：自動記帳 ---------- */
+  const SKIP_REASONS = {
+    amount: '沒有說到金額',
+    categoryId: '判斷不出類別',
+    itemName: '判斷不出品項',
+  };
+
+  async function processDay(text, inputFrom) {
+    dayInputMode = inputFrom;
+    const items = parseDay(text);
+    if (!items.length) {
+      setStatus('沒有找到花費。試著說出品項和金額，例如「午餐一百二」。', 'warn');
+      return;
+    }
+    const quota = Subscription.voiceQuota();
+    let left = inputFrom === 'voice' ? quota.remaining : Infinity;
+    const records = [];
+    daySkipped = [];
+    items.forEach(({ segment, parsed }) => {
+      const missing = parsed.missing.filter((k) => k !== 'itemName' || !parsed.categoryId);
+      if (missing.length) { daySkipped.push({ segment, reason: missing.map((k) => SKIP_REASONS[k]).join('、') }); return; }
+      const v = Validation.expense({
+        amount: String(parsed.amount), date: parsed.date, categoryId: parsed.categoryId,
+        itemName: parsed.itemName || Categories.get(parsed.categoryId).name, note: '', mealType: parsed.mealType,
+      });
+      if (!v.valid) { daySkipped.push({ segment, reason: Object.values(v.errors)[0] }); return; }
+      if (left <= 0) { daySkipped.push({ segment, reason: '超過免費版今天的語音記帳筆數' }); return; }
+      left -= 1;
+      records.push({
+        date: parsed.date,
+        amount: parsed.amount,
+        categoryId: parsed.categoryId,
+        itemName: parsed.itemName || Categories.get(parsed.categoryId).name,
+        note: '',
+        storeName: '',
+        invoiceNumber: '',
+        source: inputFrom === 'voice' ? 'voice' : 'manual',
+        mealType: parsed.mealType || '',
+        paymentMethod: null,
+      });
+    });
+    const ids = records.length ? Store.addExpenses(records) : [];
+    renderDayResult(text, records.map((r, i) => ({ ...r, id: ids[i] })));
+    $('voice-text').value = '';
+    const total = Utils.round2(Utils.sum(records.map((r) => r.amount)));
+    if (Store.getProfile().voiceAnnounce && records.length) {
+      speak(`已記錄 ${records.length} 筆，共 ${fmtNum(total)} 元${daySkipped.length ? `，另有 ${daySkipped.length} 筆需要補記` : ''}。`);
+    }
+  }
+
+  function renderDayResult(text, saved) {
+    const total = Utils.round2(Utils.sum(saved.map((r) => r.amount)));
+    $('voice-day-title').textContent = saved.length
+      ? `✅ 已自動記錄 ${saved.length} 筆，共 ${Utils.formatMoney(total)}`
+      : '沒有可以自動記錄的花費';
+    $('voice-day-heard').textContent = text.replace(/，$/, '');
+    $('voice-day-list').innerHTML = saved.map((r) => {
+      const c = Categories.get(r.categoryId);
+      const meal = MealBudget.mealLabel(r.mealType);
+      return `
+        <li data-day-row="${esc(r.id)}">
+          <div class="bill-line"><strong>${esc(r.itemName)}</strong><strong>${Utils.formatMoney(r.amount)}</strong></div>
+          <div class="bill-actions">
+            <span class="muted small">${esc([Utils.formatDate(r.date), c.name, meal].filter(Boolean).join(' · '))}</span>
+            <button type="button" class="btn btn-sm btn-text" data-day-undo="${esc(r.id)}">復原</button>
+          </div>
+        </li>`;
+    }).join('');
+    renderDaySkipped();
+    $('voice-day-undo-all').hidden = !saved.length;
+    $('voice-input-card').hidden = true;
+    $('voice-day-card').hidden = false;
+    setStatus('');
+  }
+
+  function renderDaySkipped() {
+    $('voice-day-skipped').innerHTML = daySkipped.length ? `
+      <h3>需要補記（${daySkipped.length}）</h3>
+      <ul class="bill-list">${daySkipped.map((x, i) => `
+        <li class="${x.fixed ? 'is-settlement' : ''}">
+          <div class="bill-line"><span>「${esc(x.segment)}」</span></div>
+          <div class="bill-actions">
+            <span class="muted small">${esc(x.fixed ? '已補記' : x.reason)}</span>
+            ${x.fixed ? '' : `<button type="button" class="btn btn-sm" data-day-fix="${i}">補記</button>`}
+          </div>
+        </li>`).join('')}</ul>` : '';
+  }
+
+  function undoDay(id) {
+    const row = document.querySelector(`[data-day-row="${CSS.escape(id)}"]`);
+    if (!Store.getExpense(id)) return;
+    Store.deleteExpense(id);
+    if (row) {
+      row.classList.add('is-settlement');
+      const btn = row.querySelector('[data-day-undo]');
+      if (btn) btn.replaceWith(Object.assign(document.createElement('span'), { className: 'muted small', textContent: '已復原' }));
+    }
+  }
+
+  function closeDay() {
+    $('voice-day-card').hidden = true;
+    $('voice-input-card').hidden = false;
+    daySkipped = [];
   }
 
   /* ---------- 確認畫面 ---------- */
@@ -429,6 +696,7 @@ const Voice = (() => {
       ? `無法判斷：${r.missing.map((k) => labels[k]).join('、')}，請補填後再入帳。`
       : '';
     $('voice-input-card').hidden = true;
+    $('voice-day-card').hidden = true;
     $('voice-confirm-card').hidden = false;
     $('voice-result').hidden = true;
     setStatus('');
@@ -449,7 +717,14 @@ const Voice = (() => {
     $('voice-form').reset();
     UI.clearFieldErrors($('voice-form'));
     $('voice-confirm-card').hidden = true;
-    $('voice-input-card').hidden = false;
+    if (fixingIndex >= 0) {
+      // 從整天模式的「補記」進來：回到結果卡片
+      fixingIndex = -1;
+      $('voice-day-card').hidden = false;
+      renderDaySkipped();
+    } else {
+      $('voice-input-card').hidden = false;
+    }
   }
 
   function cancelConfirm() {
@@ -503,7 +778,14 @@ const Voice = (() => {
       saving = false;
     }
     const message = buildAnnouncement(record);
+    if (fixingIndex >= 0 && daySkipped[fixingIndex]) daySkipped[fixingIndex].fixed = true;
+    const wasFixing = fixingIndex >= 0;
     closeConfirm();
+    if (wasFixing) {
+      UI.toast(`✅ ${message}`, 'success', 4000);
+      if (Store.getProfile().voiceAnnounce) speak(message);
+      return;
+    }
     $('voice-text').value = '';
     $('voice-result-text').textContent = `✅ ${message}`;
     $('voice-result').hidden = false;
@@ -522,9 +804,24 @@ const Voice = (() => {
 
   function init() {
     $('voice-mic').addEventListener('click', startListening);
+    document.querySelectorAll('[data-voice-mode]').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.voiceMode)));
+    $('voice-day-card').addEventListener('click', (e) => {
+      const undo = e.target.closest('[data-day-undo]');
+      if (undo) { undoDay(undo.dataset.dayUndo); return; }
+      const fix = e.target.closest('[data-day-fix]');
+      if (fix) {
+        fixingIndex = Number(fix.dataset.dayFix);
+        showConfirm(daySkipped[fixingIndex].segment, dayInputMode);
+      }
+    });
+    $('voice-day-undo-all').addEventListener('click', () => {
+      document.querySelectorAll('[data-day-undo]').forEach((b) => undoDay(b.dataset.dayUndo));
+      UI.toast('已復原這次自動記錄的花費', 'success');
+    });
+    $('voice-day-done').addEventListener('click', closeDay);
     $('voice-parse').addEventListener('click', parseTypedText);
     $('voice-text').addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') { e.preventDefault(); parseTypedText(); }
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); parseTypedText(); }
     });
     $('voice-form').addEventListener('submit', submitConfirm);
     $('voice-cancel').addEventListener('click', cancelConfirm);
@@ -541,7 +838,7 @@ const Voice = (() => {
     // 部分瀏覽器的語音清單是非同步載入
     if (canSpeak()) window.speechSynthesis.getVoices();
     renderSupport();
-    setMicState('idle');
+    setMode(mode);
   }
 
   function render(reason) {
@@ -555,5 +852,5 @@ const Voice = (() => {
     if (recognition && location.hash !== '#voice') recognition.abort();
   });
 
-  return { init, render, renderSettings, parse, chineseToNumber, buildAnnouncement, isSupported };
+  return { init, render, renderSettings, parse, parseDay, matchCategory, chineseToNumber, buildAnnouncement, isSupported, speak };
 })();

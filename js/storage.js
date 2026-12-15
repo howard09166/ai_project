@@ -386,17 +386,21 @@ const Store = (() => {
     commit();
     return id;
   }
-  /** 一次新增多筆（CSV 匯入用），並累計常用品項；只存檔與通知一次 */
+  /** 一次新增多筆（CSV 匯入、語音整天描述用），並累計常用品項；只存檔與通知一次。回傳新紀錄的 id */
   function addExpenses(list) {
     const now = Date.now();
     const freq = {};
+    const ids = [];
     list.forEach((data, i) => {
-      setDoc('expenses', Utils.randomId(20), { ...data, createdAt: now + i });
+      const id = Utils.randomId(20);
+      ids.push(id);
+      setDoc('expenses', id, { ...data, createdAt: now + i });
       const items = (freq[data.categoryId] = freq[data.categoryId] || getItemFrequency(data.categoryId));
       items[data.itemName] = (items[data.itemName] || 0) + 1;
     });
     Object.entries(freq).forEach(([categoryId, items]) => setDoc('itemFrequency', categoryId, { items }));
     commit();
+    return ids;
   }
   function updateExpense(id, data) {
     const old = state.expenses[id];
