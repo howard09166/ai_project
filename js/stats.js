@@ -115,7 +115,8 @@ const Stats = (() => {
     if (empty) return;
     const totals = {};
     Object.entries(byCat).forEach(([id, v]) => { totals[id] = v.total; });
-    Charts.pie(canvas, Charts.fromCategoryTotals(totals));
+    const sum = Utils.round2(Object.values(totals).reduce((a, b) => a + b, 0));
+    Charts.pie(canvas, Charts.fromCategoryTotals(totals), { center: [Utils.formatMoney(sum), '總支出'] });
   }
 
   function renderTopItems(list, total) {

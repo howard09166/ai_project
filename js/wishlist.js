@@ -185,6 +185,7 @@ const Wishlist = (() => {
 
   /** 首頁卡片 */
   function renderHome() {
+    if (!$('home-wish')) return; // 首頁已不放願望清單卡片（已省下顯示在願望清單頁）
     const all = Store.listWishes();
     const cooling = all.filter((w) => w.status === 'cooling').length;
     const due = all.filter((w) => w.status === 'due').length;

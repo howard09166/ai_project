@@ -72,6 +72,7 @@ const Expense = (() => {
   function render() {
     $('date-input').max = Utils.today();
     if (selectedCat) renderItemChips();
+    Home.renderRecent(); // 記帳頁下方顯示最近紀錄
   }
 
   /* ---------- 金額鍵盤 ---------- */

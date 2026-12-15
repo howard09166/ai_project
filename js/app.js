@@ -15,6 +15,7 @@ const App = (() => {
     Nav.register('expense', Expense.render);
     Nav.register('voice', Voice.render);
     Nav.register('assistant', Assistant.render);
+    Nav.register('budget', Home.renderBudgetPage);
     Nav.register('stats', Stats.render);
     Nav.register('report', Report.render);
     Nav.register('settings', Settings.render);

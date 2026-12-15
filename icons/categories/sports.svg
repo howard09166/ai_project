@@ -1,4 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" fill="none" stroke="#3b4a5a" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-  <!-- 佔位圖示：運動愛好，可直接以同名檔案替換 -->
-  <circle cx="24" cy="24" r="16"/><path d="M8 24h32"/><path d="M24 8c-5 4.5-7 10-7 16s2 11.5 7 16"/><path d="M24 8c5 4.5 7 10 7 16s-2 11.5-7 16"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">
+  <!-- 運動愛好：啞鈴（彩色圖示，可直接以同名檔案替換） -->
+  <circle cx="24" cy="24" r="23" fill="#d1fae5"/>
+  <rect x="14" y="21.8" width="20" height="4.4" rx="2.2" fill="#cbd5e1" stroke="#2b2d42" stroke-width="1.7"/>
+  <rect x="4.5" y="18.5" width="5" height="11" rx="2.2" fill="#10b981" stroke="#2b2d42" stroke-width="2" stroke-linejoin="round"/>
+  <rect x="38.5" y="18.5" width="5" height="11" rx="2.2" fill="#10b981" stroke="#2b2d42" stroke-width="2" stroke-linejoin="round"/>
+  <rect x="8.5" y="13.5" width="7" height="21" rx="2.8" fill="#34d399" stroke="#2b2d42" stroke-width="2" stroke-linejoin="round"/>
+  <rect x="32.5" y="13.5" width="7" height="21" rx="2.8" fill="#34d399" stroke="#2b2d42" stroke-width="2" stroke-linejoin="round"/>
 </svg>

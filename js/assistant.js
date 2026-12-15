@@ -7,6 +7,8 @@
  *    花了多少（可指定期間、類別、品項）、哪一類花最多、還能花多少、與上一期比較、
  *    平均、次數、每餐預算、願望清單、省錢建議。聽不懂時會列出可以怎麼問。
  * 語氣保持中性：只陳述數字與可行的做法，不責備。
+ *
+ * 畫面有兩個入口、共用同一段對話：導覽列的「AI 助理」頁，以及首頁右下角的小頭像（迷你對話框）。
  */
 const Assistant = (() => {
   const $ = (id) => document.getElementById(id);
@@ -360,9 +362,11 @@ const Assistant = (() => {
   }
 
   function renderLog() {
-    const log = $('assistant-log');
-    log.innerHTML = messages.map((m) => `<div class="chat-msg chat-${m.role}"><div class="chat-bubble">${m.html}</div></div>`).join('');
-    log.scrollTop = log.scrollHeight;
+    const html = messages.map((m) => `<div class="chat-msg chat-${m.role}"><div class="chat-bubble">${m.html}</div></div>`).join('');
+    document.querySelectorAll('[data-assistant-log]').forEach((log) => {
+      log.innerHTML = html;
+      log.scrollTop = log.scrollHeight;
+    });
   }
 
   function suggestions() {
@@ -374,7 +378,8 @@ const Assistant = (() => {
   }
 
   function renderSuggestions() {
-    $('assistant-suggest').innerHTML = suggestions().map((q) => `<button type="button" class="chip" data-ask="${esc(q)}">${esc(q)}</button>`).join('');
+    const html = suggestions().map((q) => `<button type="button" class="chip" data-ask="${esc(q)}">${esc(q)}</button>`).join('');
+    document.querySelectorAll('[data-assistant-suggest]').forEach((box) => { box.innerHTML = html; });
   }
 
   function ask(q) {
@@ -389,7 +394,20 @@ const Assistant = (() => {
       html = p('計算時發生錯誤，請換個說法再問一次。');
     }
     push('bot', html);
-    $('assistant-input').value = '';
+    document.querySelectorAll('[data-assistant-input]').forEach((input) => { input.value = ''; });
+  }
+
+  /* ---------- 首頁右下角的小頭像與迷你對話框 ---------- */
+  function setPop(open) {
+    $('assistant-pop').hidden = !open;
+    $('assistant-fab').setAttribute('aria-expanded', String(open));
+    $('assistant-fab').classList.toggle('is-open', open);
+    if (open) {
+      if (!messages.length) greet();
+      renderSuggestions();
+      renderLog();
+      setTimeout(() => $('assistant-pop-input').focus(), 30);
+    }
   }
 
   /* ---------- 用說的問 ---------- */
@@ -414,11 +432,21 @@ const Assistant = (() => {
   }
 
   function init() {
-    $('assistant-form').addEventListener('submit', (e) => { e.preventDefault(); ask($('assistant-input').value); });
-    $('assistant-suggest').addEventListener('click', (e) => {
-      const chip = e.target.closest('[data-ask]');
+    document.addEventListener('submit', (e) => {
+      const form = e.target.closest('[data-assistant-form]');
+      if (!form) return;
+      e.preventDefault();
+      ask(form.querySelector('[data-assistant-input]').value);
+    });
+    document.addEventListener('click', (e) => {
+      const chip = e.target.closest('[data-assistant-suggest] [data-ask]');
       if (chip) ask(chip.dataset.ask);
     });
+    $('assistant-fab').addEventListener('click', () => setPop($('assistant-pop').hidden));
+    $('assistant-pop-close').addEventListener('click', () => setPop(false));
+    $('assistant-pop').addEventListener('click', (e) => { if (e.target.closest('[data-nav]')) setPop(false); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('assistant-pop').hidden) setPop(false); });
+    window.addEventListener('hashchange', () => setPop(false));
     $('assistant-mic').addEventListener('click', listen);
     $('assistant-clear').addEventListener('click', () => { messages.length = 0; greet(); });
   }

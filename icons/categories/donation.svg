@@ -1,4 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" fill="none" stroke="#3b4a5a" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-  <!-- 佔位圖示：捐款，可直接以同名檔案替換 -->
-  <path d="M24 40S8 30.5 8 19a8 8 0 0 1 16-2 8 8 0 0 1 16 2c0 11.5-16 21-16 21z"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">
+  <!-- 捐款：手捧愛心（彩色圖示，可直接以同名檔案替換） -->
+  <circle cx="24" cy="24" r="23" fill="#fef3c7"/>
+  <path d="M24 27s-8.5-4.9-8.5-10.6a4.5 4.5 0 0 1 8.5-2.2 4.5 4.5 0 0 1 8.5 2.2C32.5 22.1 24 27 24 27z" fill="#f43f5e" stroke="#2b2d42" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M6.5 33.5l6-4.2a5 5 0 0 1 3-.9h8.5a2.3 2.3 0 0 1 0 4.6H19h9.2l6.6-4.3a2.3 2.3 0 0 1 2.8 3.6L31 38.4a6 6 0 0 1-3.9 1.5H14.5L10.5 42z" fill="#f59e0b" stroke="#2b2d42" stroke-width="2" stroke-linejoin="round"/>
 </svg>

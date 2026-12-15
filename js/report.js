@@ -90,6 +90,14 @@ const Report = (() => {
     return result;
   }
 
+  /** 本月稱號：只用正向、中性的說法（顯示在月報與分享卡片） */
+  function monthTitle(r) {
+    if (r.budget && r.budgetedCount && r.keptRows.length / r.budgetedCount >= 0.8) return { emoji: '🛡️', text: '預算守門員' };
+    if (r.improvements && r.improvements.length) return { emoji: '🚀', text: '進步之星' };
+    if (r.recordDays >= 25) return { emoji: '🔥', text: '記帳達人' };
+    return { emoji: '🌱', text: '認真記帳的你' };
+  }
+
   function pct(r) { return `${Math.round(Math.abs(r) * 100)}%`; }
 
   function improvementText(x) {
@@ -151,6 +159,7 @@ const Report = (() => {
 
   /* ---------- 畫面 ---------- */
   function render(reason) {
+    Home.renderAchievements(Utils.currentMonth()); // 月報頁上方顯示成就
     const months = availableMonths();
     if (!selectedMonth || !months.includes(selectedMonth)) selectedMonth = months[0];
     $('report-month').innerHTML = months.map((m) => `<option value="${m}" ${m === selectedMonth ? 'selected' : ''}>${Utils.formatMonth(m)}</option>`).join('');
@@ -165,37 +174,44 @@ const Report = (() => {
       return;
     }
     const kept = r.keptRows.length;
+    const title = monthTitle(r);
     box.innerHTML = `
       <div class="grid grid-2">
-        <article class="card span-2">
-          <h2>${Utils.formatMonth(r.month)} 月報</h2>
-          <div class="summary-grid">
-            <div class="summary-item"><span>總支出</span><strong>${Utils.formatMoney(r.total)}</strong></div>
-            <div class="summary-item"><span>可花費金額</span><strong>${r.budget ? Utils.formatMoney(r.spendable) : '未設定'}</strong></div>
-            <div class="summary-item"><span>預算使用率</span><strong>${r.budget && r.spendable ? Utils.formatPercent(r.total / r.spendable) : '—'}</strong></div>
-            <div class="summary-item"><span>守住預算的類別</span><strong>${r.budget ? `${kept} / ${r.budgetedCount}` : '—'}</strong></div>
+        <article class="card span-2 report-hero">
+          <div class="report-hero-head">
+            <span class="report-hero-emoji" aria-hidden="true">${title.emoji}</span>
+            <div>
+              <h2>${Utils.formatMonth(r.month)} 月報</h2>
+              <p class="title-badge">本月稱號：${esc(title.text)}</p>
+            </div>
+          </div>
+          <div class="summary-grid fun-stats">
+            <div class="summary-item"><span>💸 總支出</span><strong>${Utils.formatMoney(r.total)}</strong></div>
+            <div class="summary-item"><span>👛 可花費金額</span><strong>${r.budget ? Utils.formatMoney(r.spendable) : '未設定'}</strong></div>
+            <div class="summary-item"><span>📈 預算使用率</span><strong>${r.budget && r.spendable ? Utils.formatPercent(r.total / r.spendable) : '—'}</strong></div>
+            <div class="summary-item"><span>🛡️ 守住預算的類別</span><strong>${r.budget ? `${kept} / ${r.budgetedCount}` : '—'}</strong></div>
           </div>
         </article>
 
         <article class="card">
-          <h2>各類別佔比</h2>
+          <h2>各類別佔比 🍩</h2>
           <div class="chart-box"><canvas id="report-chart" role="img" aria-label="${Utils.formatMonth(r.month)}各類別支出佔比"></canvas></div>
         </article>
 
         <article class="card">
-          <h2>做得好的地方</h2>
+          <h2>做得好的地方 🌟</h2>
           <ul class="good-list">${r.goodThings.map((g) => `<li>${esc(g)}</li>`).join('')}</ul>
           <h3 style="margin-top:16px">與上月（${Utils.formatMonth(r.prevMonth)}）比較</h3>
           ${comparisonHtml(r)}
         </article>
 
         <article class="card span-2">
-          <h2>預算與實際比較</h2>
+          <h2>預算與實際比較 📊</h2>
           ${r.budget ? tableHtml(r) : '<p class="muted">這個月份沒有設定預算，因此只顯示實際支出。</p>'}
         </article>
 
         <article class="card">
-          <h2>超支分析</h2>
+          <h2>超支分析 🔍</h2>
           ${overHtml(r)}
         </article>
 
@@ -206,7 +222,9 @@ const Report = (() => {
 
         ${extrasHtml()}
       </div>`;
-    Charts.pie(document.getElementById('report-chart'), Charts.fromCategoryTotals(r.byCat));
+    Charts.pie(document.getElementById('report-chart'), Charts.fromCategoryTotals(r.byCat), {
+      center: [`${Number(r.month.slice(5))} 月`, `${r.recordDays} 天記帳`],
+    });
   }
 
   /** 獨立區塊：願望清單「已省下」累計（不納入上方任何計算） */
@@ -264,5 +282,5 @@ const Report = (() => {
       <p class="muted small">超出一點很正常，下月提醒裡有一個可以馬上試試的小調整。</p>`;
   }
 
-  return { init, render, compute, availableMonths, improvementText };
+  return { init, render, compute, availableMonths, improvementText, monthTitle };
 })();

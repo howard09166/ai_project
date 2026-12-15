@@ -7,7 +7,7 @@
  * 需要權限的頁面可用 Nav.setGuard(頁面, fn) 加上守門：fn 回傳另一個頁面名稱時，改顯示該頁（例如付費牆）。
  */
 const Nav = (() => {
-  const PAGES = ['home', 'expense', 'voice', 'assistant', 'stats', 'report', 'settings', 'bank', 'roommate', 'paywall', 'wishlist'];
+  const PAGES = ['home', 'expense', 'voice', 'assistant', 'stats', 'budget', 'report', 'settings', 'bank', 'roommate', 'paywall', 'wishlist'];
   const handlers = {};
   const guards = {};
   let current = null;
@@ -25,6 +25,7 @@ const Nav = (() => {
     const redirect = guards[page] ? guards[page]() : null;
     if (redirect && PAGES.includes(redirect)) page = redirect;
     current = page;
+    document.body.dataset.page = page; // 讓 CSS 知道目前頁面（例如 AI 助理小頭像只在首頁顯示）
     let title = '';
     document.querySelectorAll('.page').forEach((sec) => {
       const active = sec.id === `page-${page}`;

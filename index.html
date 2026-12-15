@@ -6,6 +6,10 @@
   <meta name="theme-color" content="#2f6f6a">
   <meta name="description" content="給大學生的簡單記帳本：快速記帳、月預算、統計與月報。">
   <title>大學生記帳本</title>
+  <!-- 圓潤可愛的標題字體（jf open 粉圓）；離線時自動改用系統字體 -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Huninn&display=swap">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -19,12 +23,17 @@
       <button type="button" class="nav-item" data-nav="home" title="首頁"><span class="nav-icon" aria-hidden="true">🏠</span><span class="nav-label">首頁</span></button>
       <button type="button" class="nav-item" data-nav="expense" title="記帳"><span class="nav-icon" aria-hidden="true">✏️</span><span class="nav-label">記帳</span></button>
       <button type="button" class="nav-item" data-nav="voice" title="語音記帳"><span class="nav-icon" aria-hidden="true">🎙️</span><span class="nav-label">語音</span></button>
-      <button type="button" class="nav-item" data-nav="assistant" title="AI 助理"><span class="nav-icon" aria-hidden="true">🤖</span><span class="nav-label">AI 助理</span></button>
-      <button type="button" class="nav-item nav-secondary" data-nav="stats" title="統計"><span class="nav-icon" aria-hidden="true">📊</span><span class="nav-label">統計</span></button>
-      <button type="button" class="nav-item nav-secondary" data-nav="report" title="月報"><span class="nav-icon" aria-hidden="true">🗓️</span><span class="nav-label">月報</span></button>
+      <button type="button" class="nav-item" data-nav="stats" title="統計"><span class="nav-icon" aria-hidden="true">📊</span><span class="nav-label">統計</span></button>
+      <button type="button" class="nav-item nav-secondary" data-nav="budget" title="預算"><span class="nav-icon" aria-hidden="true">💰</span><span class="nav-label">預算</span></button>
+      <button type="button" class="nav-item nav-secondary" data-nav="report" title="月報與成就"><span class="nav-icon" aria-hidden="true">🏆</span><span class="nav-label">月報與成就</span></button>
       <button type="button" class="nav-item nav-secondary" data-nav="wishlist" title="願望清單"><span class="nav-icon" aria-hidden="true">🎁</span><span class="nav-label">願望清單</span></button>
       <button type="button" class="nav-item nav-secondary" data-nav="roommate" title="室友分帳"><span class="nav-icon" aria-hidden="true">👥</span><span class="nav-label">室友分帳</span></button>
+      <button type="button" class="nav-item nav-secondary" data-nav="assistant" title="AI 助理"><span class="nav-icon" aria-hidden="true">🤖</span><span class="nav-label">AI 助理</span></button>
       <button type="button" class="nav-item nav-secondary" data-nav="settings" title="設定"><span class="nav-icon" aria-hidden="true">⚙️</span><span class="nav-label">設定</span></button>
+      <div class="nav-foot">
+        <span class="nav-hint">拖曳可調整順序</span>
+        <button type="button" id="nav-reset" class="btn btn-sm btn-text" hidden>恢復預設順序</button>
+      </div>
       <button type="button" id="nav-more" class="nav-item nav-more" aria-expanded="false" aria-controls="app-nav"><span class="nav-icon" aria-hidden="true">☰</span><span class="nav-label">更多</span></button>
     </nav>
     <div id="nav-backdrop" class="nav-backdrop" hidden></div>
@@ -57,11 +66,6 @@
             <article class="card card-highlight" id="home-budget"></article>
             <article class="card" id="home-today"></article>
             <article class="card" id="home-quick"></article>
-            <article class="card" id="home-recent"></article>
-            <article class="card" id="home-categories"></article>
-            <article class="card" id="home-achievements"></article>
-            <article class="card" id="home-meal"></article>
-            <article class="card" id="home-wish"></article>
           </div>
         </section>
 
@@ -154,6 +158,7 @@
               <button type="submit" id="expense-submit" class="btn btn-primary btn-lg btn-block">記一筆</button>
             </div>
           </form>
+          <article class="card recent-card" id="home-recent"></article>
         </section>
 
         <!-- ===== 語音記帳 ===== -->
@@ -258,11 +263,11 @@
               <p class="privacy-note">🤖 助理在你的瀏覽器裡分析記帳資料並回答，不會把資料傳到外部 AI 服務。</p>
               <button type="button" id="assistant-clear" class="btn btn-sm btn-text">清除對話</button>
             </div>
-            <div id="assistant-log" class="assistant-log card" role="log" aria-live="polite" aria-label="對話紀錄"></div>
-            <div id="assistant-suggest" class="chips assistant-suggest" aria-label="建議問題"></div>
-            <form id="assistant-form" class="assistant-form" novalidate>
+            <div id="assistant-log" class="assistant-log card" role="log" aria-live="polite" aria-label="對話紀錄" data-assistant-log></div>
+            <div id="assistant-suggest" class="chips assistant-suggest" aria-label="建議問題" data-assistant-suggest></div>
+            <form id="assistant-form" class="assistant-form" novalidate data-assistant-form>
               <label for="assistant-input" class="sr-only">輸入問題</label>
-              <input id="assistant-input" class="input" type="text" placeholder="問問看：這個月花最多的是什麼？" autocomplete="off">
+              <input id="assistant-input" class="input" type="text" placeholder="問問看：這個月花最多的是什麼？" autocomplete="off" data-assistant-input>
               <button type="button" id="assistant-mic" class="btn" aria-label="用說的問" aria-pressed="false" hidden>🎙️</button>
               <button type="submit" class="btn btn-primary">送出</button>
             </form>
@@ -308,13 +313,25 @@
         </section>
 
         <!-- ===== 月報 ===== -->
-        <section id="page-report" class="page" data-title="月報" hidden>
+        <section id="page-report" class="page" data-title="月報與成就" hidden>
           <div class="card filter-bar">
             <label for="report-month" class="label inline">選擇月份</label>
             <select id="report-month" class="input input-auto"></select>
             <button type="button" id="report-share" class="btn btn-primary">產生分享卡片</button>
           </div>
+          <div class="grid grid-2 report-top">
+            <article class="card" id="home-achievements"></article>
+          </div>
           <div id="report-content"></div>
+        </section>
+
+        <!-- ===== 預算（本月類別預算、每餐可用金額） ===== -->
+        <section id="page-budget" class="page" data-title="預算" hidden>
+          <div class="grid grid-2">
+            <article class="card" id="home-categories"></article>
+            <article class="card" id="home-meal"></article>
+          </div>
+          <div class="btn-row"><button type="button" class="btn" data-nav="settings">調整月預算 →</button></div>
         </section>
 
         <!-- ===== 設定 ===== -->
@@ -514,6 +531,44 @@
       </main>
     </div>
   </div>
+
+  <!-- 首頁右下角的 AI 助理小頭像（只在首頁顯示），點一下打開迷你對話框 -->
+  <button type="button" id="assistant-fab" class="assistant-fab" aria-label="打開 AI 助理" aria-expanded="false" aria-controls="assistant-pop" title="問問記帳小幫手">
+          <svg class="robot" viewBox="0 0 64 64" aria-hidden="true">
+            <line x1="32" y1="6" x2="32" y2="14" stroke="#2f6f6a" stroke-width="3" stroke-linecap="round"/>
+            <circle class="robot-bulb" cx="32" cy="6" r="4" fill="#f2a541"/>
+            <rect x="8" y="14" width="48" height="40" rx="16" fill="#e3f0ee" stroke="#2f6f6a" stroke-width="3"/>
+            <rect x="15" y="22" width="34" height="22" rx="11" fill="#2f6f6a"/>
+            <g class="robot-eyes" fill="#ffffff"><ellipse cx="25" cy="32" rx="3.6" ry="4.4"/><ellipse cx="39" cy="32" rx="3.6" ry="4.4"/></g>
+            <path d="M27 39 q5 4 10 0" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round"/>
+            <circle cx="15" cy="45" r="3.2" fill="#fb7185" opacity=".7"/><circle cx="49" cy="45" r="3.2" fill="#fb7185" opacity=".7"/>
+            <rect x="3" y="28" width="6" height="12" rx="3" fill="#2f6f6a"/><rect x="55" y="28" width="6" height="12" rx="3" fill="#2f6f6a"/>
+          </svg>
+  </button>
+  <section id="assistant-pop" class="assistant-pop" role="dialog" aria-label="AI 助理" hidden>
+    <div class="assistant-pop-head">
+      <span class="assistant-pop-avatar"><svg class="robot" viewBox="0 0 64 64" aria-hidden="true">
+            <line x1="32" y1="6" x2="32" y2="14" stroke="#2f6f6a" stroke-width="3" stroke-linecap="round"/>
+            <circle class="robot-bulb" cx="32" cy="6" r="4" fill="#f2a541"/>
+            <rect x="8" y="14" width="48" height="40" rx="16" fill="#e3f0ee" stroke="#2f6f6a" stroke-width="3"/>
+            <rect x="15" y="22" width="34" height="22" rx="11" fill="#2f6f6a"/>
+            <g class="robot-eyes" fill="#ffffff"><ellipse cx="25" cy="32" rx="3.6" ry="4.4"/><ellipse cx="39" cy="32" rx="3.6" ry="4.4"/></g>
+            <path d="M27 39 q5 4 10 0" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round"/>
+            <circle cx="15" cy="45" r="3.2" fill="#fb7185" opacity=".7"/><circle cx="49" cy="45" r="3.2" fill="#fb7185" opacity=".7"/>
+            <rect x="3" y="28" width="6" height="12" rx="3" fill="#2f6f6a"/><rect x="55" y="28" width="6" height="12" rx="3" fill="#2f6f6a"/>
+          </svg></span>
+      <strong>記帳小幫手</strong>
+      <button type="button" class="btn btn-sm btn-text" data-nav="assistant">展開</button>
+      <button type="button" id="assistant-pop-close" class="icon-btn" aria-label="關閉 AI 助理">×</button>
+    </div>
+    <div class="assistant-log assistant-log-mini" role="log" aria-live="polite" aria-label="對話紀錄" data-assistant-log></div>
+    <div class="chips assistant-suggest" aria-label="建議問題" data-assistant-suggest></div>
+    <form class="assistant-form" novalidate data-assistant-form>
+      <label for="assistant-pop-input" class="sr-only">輸入問題</label>
+      <input id="assistant-pop-input" class="input" type="text" placeholder="問我花費或省錢建議…" autocomplete="off" data-assistant-input>
+      <button type="submit" class="btn btn-primary">送出</button>
+    </form>
+  </section>
 
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
   <div id="loading-overlay" class="loading-overlay" hidden>
