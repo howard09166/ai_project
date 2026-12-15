@@ -1062,6 +1062,58 @@ h2 { font-size: 1.2rem; letter-spacing: .02em; }
 body:not([data-page="home"]) .assistant-fab,
 body:not([data-page="home"]) .assistant-pop { display: none !important; }
 
+/* AI 助理的分析報告 */
+.ai-report h4 { margin: 12px 0 6px; font-family: var(--font-fun); font-size: 1rem; }
+.ai-report > p:first-child { margin-bottom: 8px; }
+.chat-bubble .ai-findings, .chat-bubble .ai-actions { display: grid; gap: 6px; margin: 4px 0 8px; padding: 0; list-style: none; }
+.ai-findings li { display: flex; gap: 6px; align-items: flex-start; }
+.ai-actions { counter-reset: act; }
+.ai-actions li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px 8px 36px;
+  position: relative;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--card);
+  counter-increment: act;
+}
+.ai-actions li::before {
+  content: counter(act);
+  position: absolute;
+  left: 9px;
+  top: 8px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  font-size: .78rem;
+  font-weight: 700;
+  line-height: 20px;
+  text-align: center;
+}
+.ai-save {
+  align-self: flex-start;
+  margin-top: 2px;
+  padding: 1px 10px;
+  border-radius: 999px;
+  background: var(--primary-soft);
+  color: var(--primary-dark);
+  font-size: .85rem;
+  font-weight: 700;
+}
+.ai-why { margin: 8px 0 6px; font-size: .88rem; color: var(--muted); }
+.ai-why summary { display: inline-flex; align-items: center; min-height: 32px; color: var(--primary); font-weight: 700; cursor: pointer; }
+.ai-why ul { margin-top: 2px; }
+.typing { display: inline-flex; gap: 3px; vertical-align: middle; }
+.typing i { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); animation: typing 1s infinite ease-in-out; }
+.typing i:nth-child(2) { animation-delay: .15s; }
+.typing i:nth-child(3) { animation-delay: .3s; }
+@keyframes typing { 0%, 80%, 100% { opacity: .3; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-3px); } }
+.chat-bot .chat-bubble:has(.ai-report) { max-width: 94%; }
+
 /* 記帳頁下方的最近紀錄 */
 .recent-card { margin-top: 16px; }
 
