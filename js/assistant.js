@@ -9,6 +9,7 @@
  *    深入分析（整體健檢、為什麼變多、月底預估、單一品項習慣、存錢計畫）由 insights.js 計算，
  *    這裡負責判斷問題與排版；每份分析都附「我怎麼算的」，說明用了哪些資料與算法。
  *    使用者可以說「我不想少喝手搖飲」讓助理記住偏好，之後的建議不會再列入。
+ *    假設情境：「如果我買了 2000 元的東西，下週要怎麼調整？」「如果每週多花 300 呢？」
  * 語氣保持中性：只陳述數字與可行的做法，不責備。
  *
  * 畫面有兩個入口、共用同一段對話：導覽列的「AI 助理」頁，以及首頁右下角的小頭像（迷你對話框）。
@@ -106,7 +107,52 @@ const Assistant = (() => {
     ['count', /(幾次|幾筆|次數|多少次|多少筆)/],
     ['total', /(花了|花多少|總共|支出|多少錢|開銷|消費|花費|用了多少)/],
   ];
+  /**
+   * 數字：阿拉伯數字（可有逗號、千 / 萬 / k）或中文數字。
+   * 後面接「杯、次、個…」的是數量，不是金額；中文數字至少 10 才當金額（避免「一下」「一點」）。
+   * @returns {{amount:number, count:number}} 第一個金額與第一個數量（沒有時為 NaN）
+   */
+  const COUNT_UNIT = /^\s*(杯|次|個|件|份|天|日|週|周|小時|堂|瓶|包|張|頓|餐|月|年|號|點|趟|雙|台|支)/;
+  function parseNumbers(t) {
+    const found = [];
+    const ar = /(\d[\d,]*(?:\.\d+)?)\s*(萬|千|[kK])?/g;
+    let m;
+    while ((m = ar.exec(t))) {
+      let n = Number(m[1].replace(/,/g, ''));
+      if (m[2] === '萬') n *= 10000;
+      else if (m[2]) n *= 1000;
+      found.push({ index: m.index, n, isCount: !m[2] && COUNT_UNIT.test(t.slice(m.index + m[0].length)), cn: false });
+    }
+    const cn = /[零〇一二兩三四五六七八九十百千萬]+/g;
+    while ((m = cn.exec(t))) {
+      const n = Voice.chineseToNumber(m[0]);
+      if (isFinite(n)) found.push({ index: m.index, n, isCount: COUNT_UNIT.test(t.slice(m.index + m[0].length)), cn: true });
+    }
+    found.sort((x, y) => x.index - y.index);
+    const money = found.find((x) => !x.isCount && x.n > 0 && (!x.cn || x.n >= 10));
+    const count = found.find((x) => x.isCount && x.n > 0);
+    return { amount: money ? money.n : NaN, count: count ? count.n : NaN };
+  }
+  const parseAmount = (t) => parseNumbers(t).amount;
+  /** 每天 / 每週 / 每月（要出現在金額前面附近才算） */
+  function parseRecurring(t) {
+    const m = t.match(/每\s*(天|日|週|周|個?禮拜|星期|個?月)/);
+    if (!m) return null;
+    if (/天|日/.test(m[1])) return 'day';
+    if (/月/.test(m[1])) return 'month';
+    return 'week';
+  }
+  const WHATIF_RE = /(如果|假如|要是|假設|萬一|打算|想要?買|若是?)/;
+  const WHATIF_SPENT_RE = /(買了|花了|多花|刷了|付了).{0,12}(調整|怎麼辦|怎麼花|要怎麼|影響|還夠|夠不夠)/;
+  function isWhatIf(t) {
+    if (/(多存|存下|存到|想存|要存)/.test(t)) return false; // 那是存錢計畫
+    const nums = parseNumbers(t);
+    if (WHATIF_RE.test(t)) return nums.amount > 0 || nums.count > 0 || /(調整|怎麼辦|影響)/.test(t);
+    return WHATIF_SPENT_RE.test(t) && nums.amount > 0;
+  }
+
   function detectIntent(t, hasFilter) {
+    if (isWhatIf(t)) return 'whatif';
     for (const [name, re] of INTENTS) if (re.test(t)) return name;
     return hasFilter ? 'total' : 'unknown';
   }
@@ -426,6 +472,117 @@ const Assistant = (() => {
     ]));
   }
 
+  function answerWhatIf(t, f) {
+    const nums = parseNumbers(t);
+    let amount = nums.amount;
+    let countText = '';
+    // 「多喝 3 杯手搖飲」：沒說金額時，用你平常的單價估算
+    if (!(amount > 0) && nums.count > 0 && f.item) {
+      const avg = Insights.itemAvgPrice(f.item);
+      if (avg) { amount = Math.round(nums.count * avg); countText = `（${nums.count} 次 × 你平常的 ${money(avg)}）`; }
+    }
+    if (!(amount > 0 && amount <= 10000000)) return p('大概多少錢呢？例如「如果我買了 2000 元的衣服，下週要怎麼調整？」或「如果每週多花 300 會怎樣？」');
+    if (!Store.listExpenses().length) return p('目前還沒有記帳資料，我還不知道你平常怎麼花。先記一兩週，我就能幫你模擬。');
+    const recurring = parseRecurring(t);
+    const bought = /(買了|剛買|已經買|剛剛買|刷了|付了|花了)/.test(t) && !/(如果|假如|要是|假設|萬一|打算)/.test(t);
+    // 品項記過的話，用它的類別看類別預算
+    const itemCat = f.item ? (Store.listExpenses().find((e) => e.itemName === f.item) || {}).categoryId : '';
+    const r = Insights.whatIf({ amount, recurring, categoryId: itemCat || f.categoryId, item: f.item });
+    const fc = r.fc;
+    const what = f.item ? `「${esc(f.item)}」` : f.categoryId ? `「${esc(Categories.get(f.categoryId).name)}」類的東西` : '';
+    const UNIT = { day: '每天', week: '每週', month: '每月' };
+    let html = '';
+
+    // 1. 結論
+    if (recurring) {
+      html += p(`<strong>如果${UNIT[recurring]}多花 ${money(amount)}${countText}${what ? `${countText ? '' : ' '}在${what}` : ''}：一個月約多 ${money(r.monthlyExtra)}，一年約 ${money(r.monthlyExtra * 12)}。</strong>`);
+      html += p(`本月剩下的日子會多花約 ${money(r.thisMonthExtra)}，月底預估從 ${money(fc.projected)} 變成 <strong>${money(r.newProjected)}</strong>。`);
+    } else {
+      const head = bought
+        ? `${what ? `買了${what}，` : ''}花了 ${money(amount)}${countText}`
+        : `如果花 ${money(amount)}${countText}${what ? `${countText ? '' : ' '}買${what}` : ''}`;
+      html += p(`<strong>${head}：月底預估從 ${money(fc.projected)} 變成 ${money(r.newProjected)}。</strong>`);
+    }
+    html += lowDataNote(r);
+
+    const range = `${Utils.formatDate(r.nextWeek.start)}～${Utils.formatDate(r.nextWeek.end)}`;
+    if (r.need === null) {
+      html += p('還沒有設定月預算，也還沒有完整的月份可以比較，所以只能算出影響金額。設定月預算後，我就能告訴你下週要怎麼調整。');
+    } else if (r.need <= 0) {
+      html += p(`仍在${r.refLabel} ${money(r.reference)} 之內，還有約 ${money(-r.need)} 的空間，<strong>下週不用特別調整</strong> 👍`);
+      if (r.usualWeek !== null) {
+        const tight = -r.need < r.usualWeek * 0.3;
+        html += section(`📅 下週（${range}）`, p(`${tight ? '空間不多了，' : ''}維持你平常的節奏就好：一週約 ${money(r.usualWeek)}（平日一天約 ${money(r.pattern.weekday)}、週末一天約 ${money(r.pattern.weekend)}）。`));
+      }
+    } else if (!r.plan) {
+      html += p(`會比${r.refLabel}多約 ${money(r.need)}。記帳天數還太少，還算不出你平常一週怎麼花；多記幾天就能排出下週的調整方式。`);
+    } else {
+      const pl = r.plan;
+      html += p(`會比${r.refLabel} ${money(r.reference)} 多約 <strong>${money(r.need)}</strong>，需要調整一下。`);
+      let week = '';
+      if (!pl.feasible) {
+        const canCover = r.maxWeekCut * pl.weeks;
+        week += p(`這筆比較大：就算每週把彈性支出少花到上限（約 ${money(r.maxWeekCut)}），到月底也只能補回約 ${money(canCover)}，還差 ${money(r.need - canCover)}。`);
+        if (!pl.weeksNeeded) week += p('你平常的彈性支出很少，很難從花費裡補回來；如果還沒買，建議先存一陣子再買。');
+        else if (bought) week += p(`照下面的方式調整，連同下個月一起補，大約 ${pl.weeksNeeded} 週可以補回來。`);
+        else week += p(`<strong>如果還沒買</strong>：比較實際的是先存再買，照下面的方式每週省下來，大約 ${pl.weeksNeeded} 週就夠了。<strong>如果已經買了</strong>：照下面的方式調整，連同下個月一起補，大約 ${pl.weeksNeeded} 週可以補回來。`);
+        week += p(`下週一週 <strong>${money(pl.weekBudget)}</strong> 以內（平常約 ${money(r.usualWeek)}）。`);
+      } else if (pl.weeks === 1) {
+        week += p(`下週一週花 <strong>${money(pl.weekBudget)}</strong> 以內就能補回來（你平常一週約 ${money(r.usualWeek)}，少花 ${money(pl.weekCut)}）。`);
+      } else {
+        week += p(`一週補回來太辛苦，建議分 <strong>${pl.weeks} 週</strong>，每週少花約 ${money(pl.weekCut)}；下週一週 <strong>${money(pl.weekBudget)}</strong> 以內（平常約 ${money(r.usualWeek)}）。`);
+      }
+      week += p(`換成每天：平日一天 ${money(pl.weekdayCap)} 以內、週末一天 ${money(pl.weekendCap)} 以內。`);
+      if (pl.cuts.length) {
+        week += p('可以從這些地方少花：') + `<ol class="ai-actions">${pl.cuts.map((c) => `<li><span>${c.text}</span><span class="ai-save">下週約少花 ${money(c.save)}</span></li>`).join('')}</ol>`;
+        const restCut = Math.min(pl.weekCut, r.maxWeekCut) - pl.covered;
+        if (restCut > 20) week += p(`其餘約 ${money(restCut)} 從其他零星的彈性支出省。`);
+      }
+      week += p('三餐、交通這些必要支出照常就好，不需要省。');
+      if (pl.crossesMonth) week += p('<span class="muted small">下週已經是下個月了，這裡的調整等於從下個月的預算裡補回來。</span>');
+      html += section(`📅 下週怎麼調整（${range}）`, week);
+    }
+
+    // 2. 其他影響
+    const more = [];
+    if (r.category) {
+      more.push(r.category.after >= 0
+        ? `「${esc(r.category.name)}」本月預算 ${money(r.category.budget)}，算進這筆之後還剩 ${money(r.category.after)}。`
+        : `「${esc(r.category.name)}」本月預算 ${money(r.category.budget)}，算進這筆之後會超出 ${money(-r.category.after)}，可以從其他類別挪一點過來。`);
+    }
+    if (r.savingsGoal > 0 && r.savingsAfter !== null && !r.lowData) {
+      if (r.savingsAfter >= r.savingsGoal) more.push(`本月預估還能存約 ${money(r.savingsAfter)}，仍達到儲蓄目標 ${money(r.savingsGoal)}。`);
+      else if (r.savingsAfter >= 0) more.push(`本月預估只能存約 ${money(r.savingsAfter)}，離儲蓄目標 ${money(r.savingsGoal)} 差 ${money(r.savingsGoal - r.savingsAfter)}${r.plan && r.plan.feasible ? '；照上面的方式調整就能補回來' : ''}。`);
+      else more.push(`本月預估的支出會比收入多 ${money(-r.savingsAfter)}，這個月存不到錢，需要動用之前的存款。`);
+    }
+    if (r.work) more.push(`${money(amount)} 約等於打工 ${r.work}。`);
+    if (r.wish && !bought) more.push('如果還沒買：可以先放進「願望清單」冷靜 24 小時，隔天還想要再買。');
+    if (bought) more.push('別忘了把這筆記下來；記帳之後，月底預估就會自動包含它。');
+    if (more.length) html += section('🔎 其他影響', ul(more));
+
+    // 3. 每月固定多花：長期怎麼省回來
+    if (r.offset) {
+      const o = r.offset;
+      let long = '';
+      if (!o.plan.length) {
+        long = p('你最近的彈性支出不多，很難從其他地方省回來；比較實際的是確認這筆是不是真的需要，或增加收入。');
+      } else {
+        long = p(`想讓這筆不影響存錢，每月要從別的地方省 ${money(r.monthlyExtra)}，可以這樣做：`)
+          + `<ol class="ai-actions">${o.plan.map((x) => `<li><span>${x.text}</span><span class="ai-save">每月約 ${money(x.save)}</span></li>`).join('')}</ol>`;
+        if (o.short > 0) long += p(`這樣合計約 ${money(o.planned)}，還差 ${money(o.short)}；可以考慮把這筆新支出的金額或次數降低一點。`);
+      }
+      html += section('🔁 長期來說', long);
+    }
+
+    const notes = [
+      `月底預估的算法同「月底會花多少？」：已花 + 剩下的平日 / 週末 × 你的平均 + 帳單 / 訂閱還沒扣的平常金額，再加上這筆${recurring ? `（${UNIT[recurring]} ${money(amount)}，本月剩下的日子約 ${money(r.thisMonthExtra)}）` : ''}。`,
+      r.usualWeek !== null ? `你平常一週約 ${money(r.usualWeek)}，其中三餐與必要支出約 ${money(r.essWeek)}，能調整的彈性支出約 ${money(r.flexWeek)}；一週最多建議少花彈性支出的六成（${money(r.maxWeekCut)}），超過就分幾週。` : '記帳天數不夠，還算不出平常一週怎麼花。',
+      '每天的上限是把下週預算依你平日 / 週末的比例分配。',
+      '如果這筆已經記帳了，月底預估已經包含它，直接問「月底會花多少？」就好。',
+    ];
+    return report(html + whyBox(notes));
+  }
+
   function answerKeep(f) {
     if (!f.item && !f.categoryId) return p('想保留哪一項呢？例如「我不想少喝手搖飲」或「不要建議我減少娛樂」。');
     Insights.keep(f);
@@ -457,6 +614,8 @@ const Assistant = (() => {
       '月底會花多少？會不會超支？',
       '手搖飲分析（單一品項的習慣）',
       '我想每月多存 2000',
+      '如果我買了 2000 元的東西，下週要怎麼調整？',
+      '如果每週多喝 3 杯手搖飲（每週多花 200）會怎樣？',
       '我不想少喝手搖飲（記住偏好）',
     ].map(esc)) + p('<span class="muted small">我在你的瀏覽器裡用規則分析記帳資料，不會把資料傳到外部 AI 服務，所以只能回答跟記帳有關的問題。</span>');
   }
@@ -477,6 +636,7 @@ const Assistant = (() => {
     const f = { item, categoryId };
     switch (detectIntent(t, Boolean(item || categoryId))) {
       case 'greet': return p('你好！我可以幫你查花費、看預算，也可以給省錢建議。') + helpHtml();
+      case 'whatif': return answerWhatIf(t, f);
       case 'prefsReset': Insights.resetPrefs(); return p('好，已經清除所有偏好與存錢目標。');
       case 'prefsShow': return answerPrefs();
       case 'keep': return answerKeep(f);
@@ -519,7 +679,7 @@ const Assistant = (() => {
     const month = Utils.currentMonth();
     const top = byItem(Store.listExpenses({ start: `${month}-01`, end: Utils.today() })
       .filter((e) => !e.mealType && !Insights.ESSENTIAL.includes(e.categoryId)))[0];
-    const list = ['幫我分析我的花費', '月底會花多少？', '為什麼這個月花比較多？', '我想每月多存 2000', '這個月花了多少？', '還能花多少？'];
+    const list = ['幫我分析我的花費', '如果我買了 2000 元的東西，下週要怎麼調整？', '月底會花多少？', '為什麼這個月花比較多？', '我想每月多存 2000', '這個月花了多少？'];
     if (top) list.splice(3, 0, `${top.name}分析`);
     return list;
   }

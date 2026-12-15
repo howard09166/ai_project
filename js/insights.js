@@ -11,6 +11,7 @@
  *   - 原因拆解：哪些類別、品項造成差異，是「次數變多」還是「單價變高」，或只是一筆一次性的大額支出
  *   - 習慣型小額支出、週末效應、大額支出、固定訂閱、比平常省的地方
  *   - 建議依「每月可以少花多少」排序；三餐與必要支出不列入，使用者說不想減少的項目也不列入
+ *   - 假設情境：「如果我買了 2000 元的東西」「如果每週多花 300」→ 月底預估怎麼變、下週要怎麼調整
  *
  * 回傳物件中的 text / title / how 等字串已經過 HTML 跳脫（品項名稱用 Utils.escapeHtml），可直接放進畫面。
  * 使用者偏好（不想被建議減少的品項 / 類別、每月想多存的金額）存在這台裝置的 localStorage。
@@ -581,10 +582,10 @@ const Insights = (() => {
   /* =========================================================
      存錢計畫：每月想多存 target 元
      ========================================================= */
-  function savingsPlan(target) {
+  function savingsPlan(target, exclude = []) {
     const ctx = context();
     const prefs = loadPrefs();
-    const habits = habitItems(ctx).filter((h) => !isKept(prefs, h));
+    const habits = habitItems(ctx).filter((h) => !isKept(prefs, h) && !exclude.includes(h.name));
     const cands = habits.map((h) => ({
       kind: 'item', name: h.name, categoryId: h.categoryId, monthly: h.monthly, avg: h.avg,
       monthlyCount: h.monthlyCount, capacity: h.monthly * 0.4,
@@ -592,7 +593,7 @@ const Insights = (() => {
     const days = windowDays(ctx);
     const habitNames = new Set(habits.map((h) => h.name));
     const rest = Store.listExpenses({ start: Utils.addDays(ctx.today, -(days - 1)), end: ctx.today })
-      .filter((e) => isFlexible(e) && !habitNames.has(e.itemName) && !isKept(prefs, e));
+      .filter((e) => isFlexible(e) && !habitNames.has(e.itemName) && !isKept(prefs, e) && !exclude.includes(e.itemName));
     groupBy(rest, (e) => e.categoryId).forEach((g, cat) => {
       if (LUMPY.includes(cat)) return; // 訂閱是「取消哪一個」的問題，不適合「少花一點」
       const monthly = (total(g) / days) * DAYS_PER_MONTH;
@@ -632,8 +633,135 @@ const Insights = (() => {
     };
   }
 
+  /* =========================================================
+     假設情境：「如果我買了 2000 元的東西，下週要怎麼調整？」
+     ========================================================= */
+  /** 三餐與必要支出每天平均（下週至少要留這些） */
+  function essentialDaily(pattern) {
+    if (!pattern) return 0;
+    const list = Store.listExpenses({ start: pattern.start, end: pattern.end })
+      .filter((e) => !LUMPY.includes(e.categoryId) && e.amount < pattern.cut && !isFlexible(e));
+    return total(list) / pattern.days;
+  }
+
+  /** 把一週要少花的金額分配到常買的小東西與彈性類別（暫時性的調整，幅度可以比長期計畫大一點） */
+  function weeklyCuts(ctx, weekCut, prefs, exclude = []) {
+    const habits = habitItems(ctx).filter((h) => !isKept(prefs, h) && h.perWeek >= 1 && !exclude.includes(h.name));
+    const cands = habits.map((h) => ({
+      kind: 'item', name: h.name, avg: h.avg, perWeek: h.perWeek, capacity: h.avg * h.perWeek * 0.6,
+    }));
+    const days = windowDays(ctx);
+    const habitNames = new Set(habits.map((h) => h.name));
+    const rest = Store.listExpenses({ start: Utils.addDays(ctx.today, -(days - 1)), end: ctx.today })
+      .filter((e) => isFlexible(e) && !habitNames.has(e.itemName) && !isKept(prefs, e) && !LUMPY.includes(e.categoryId) && !exclude.includes(e.itemName));
+    groupBy(rest, (e) => e.categoryId).forEach((g, cat) => {
+      const weekly = (total(g) / days) * 7;
+      if (weekly >= 60) cands.push({ kind: 'category', categoryId: cat, weekly, capacity: weekly * 0.5 });
+    });
+    cands.sort((a, b) => b.capacity - a.capacity);
+    const cuts = [];
+    let left = weekCut;
+    cands.forEach((c) => {
+      if (left <= 5) return;
+      if (c.kind === 'item') {
+        const usual = Math.round(c.perWeek);
+        const maxTimes = Math.max(1, Math.floor(usual * 0.6));
+        const times = Math.min(maxTimes, Math.max(1, Math.round(Math.min(c.capacity, left) / c.avg)));
+        const save = times * c.avg;
+        cuts.push({ save, text: `${q(c.name)}：下週從平常約 ${usual} 次減到 ${Math.max(0, usual - times)} 次（一次約 ${money(c.avg)}）` });
+        left -= save;
+      } else {
+        const cap = Math.max(0, Math.round((c.weekly - Math.min(c.capacity, left)) / 10) * 10);
+        const save = c.weekly - cap;
+        cuts.push({ save, text: `${catName(c.categoryId)}：下週控制在 ${money(cap)} 以內（平常一週約 ${money(c.weekly)}）` });
+        left -= save;
+      }
+    });
+    return { cuts, covered: sum(cuts.map((x) => x.save)), capacity: sum(cands.map((c) => c.capacity)) };
+  }
+
+  /**
+   * @param {{amount:number, recurring?:null|'day'|'week'|'month', categoryId?:string}} input
+   *   recurring 為 null 表示一次性支出；day / week / month 表示每天 / 每週 / 每月都多花 amount
+   */
+  function whatIf({ amount, recurring = null, categoryId = '', item = '' }) {
+    const exclude = item ? [item] : [];
+    const ctx = context();
+    const prefs = loadPrefs();
+    const base = baseline(ctx);
+    const pattern = dailyPattern(ctx);
+    const fc = forecast(ctx, pattern, base);
+
+    // 本月會多花多少（每天 / 每週的從今天起算）
+    let thisMonthExtra = amount;
+    if (recurring === 'day') thisMonthExtra = amount * (fc.restDays + 1);
+    if (recurring === 'week') thisMonthExtra = amount * Math.max(1, Math.round((fc.restDays + 1) / 7));
+    const monthlyExtra = recurring === 'day' ? amount * DAYS_PER_MONTH : recurring === 'week' ? amount * (DAYS_PER_MONTH / 7) : recurring === 'month' ? amount : 0;
+
+    const reference = fc.hasBudget ? fc.spendable : fc.usualMonth;
+    const newProjected = fc.projected + thisMonthExtra;
+    const need = reference ? newProjected - reference : null;
+
+    // 下週的平常花費與最少要留的必要支出
+    const nextWeek = Utils.weekRange(Utils.addDays(ctx.today, 7));
+    const usualWeek = pattern ? pattern.weekday * 5 + pattern.weekend * 2 : null;
+    const essWeek = essentialDaily(pattern) * 7;
+    const flexWeek = usualWeek !== null ? Math.max(0, usualWeek - essWeek) : 0;
+    const maxWeekCut = flexWeek * 0.6;
+    const weeksLeft = Math.max(1, Math.round(fc.restDays / 7));
+
+    let plan = null;
+    if (need !== null && need > 0 && pattern) {
+      // 一週補不回來就分幾週（最多到月底；月底很近時最多 2 週）
+      const maxWeeks = Math.max(2, weeksLeft);
+      let weeks = 1;
+      while (weeks < maxWeeks && need / weeks > maxWeekCut) weeks += 1;
+      const weekCut = need / weeks;
+      const doable = Math.min(weekCut, maxWeekCut);
+      const factor = usualWeek > 0 ? Math.max(0, (usualWeek - doable) / usualWeek) : 1;
+      plan = {
+        weeks, weekCut, feasible: weekCut <= maxWeekCut + 1,
+        weeksNeeded: maxWeekCut >= 1 ? Math.ceil(need / maxWeekCut) : null,
+        weekBudget: Math.max(essWeek, usualWeek - doable),
+        weekdayCap: Math.round((pattern.weekday * factor) / 10) * 10,
+        weekendCap: Math.round((pattern.weekend * factor) / 10) * 10,
+        ...weeklyCuts(ctx, doable, prefs, recurring ? exclude : []),
+        crossesMonth: nextWeek.start.slice(0, 7) !== ctx.month,
+      };
+    }
+
+    // 類別預算
+    let category = null;
+    if (categoryId && fc.hasBudget) {
+      const st = Budget.categoryStatus(ctx.month, categoryId);
+      if (st.hasBudget) category = { name: Categories.get(categoryId).name, budget: st.budget, before: st.remaining, after: st.remaining - thisMonthExtra };
+    }
+
+    // 長期：每月固定多花時，從哪裡省回來
+    const offset = recurring ? savingsPlan(monthlyExtra, exclude) : null;
+    const wish = !recurring && amount >= 800;
+    const minutes = WorkEquivalent.minutesFor(amount);
+
+    return {
+      amount, recurring, thisMonthExtra, monthlyExtra, fc, pattern, reference,
+      refLabel: fc.hasBudget ? '可花費' : '你平常一個月',
+      newProjected, need, nextWeek, usualWeek, essWeek, flexWeek, maxWeekCut, plan, category, offset,
+      savingsAfter: fc.hasBudget ? fc.income - newProjected : null,
+      savingsGoal: fc.hasBudget ? fc.savingsGoal : null,
+      work: minutes ? WorkEquivalent.formatMinutes(minutes) : null,
+      wish, lowData: ctx.recordDays < 10,
+    };
+  }
+
+  /** 某個品項最近 90 天的平均單價（沒有紀錄回傳 null） */
+  function itemAvgPrice(name) {
+    const today = Utils.today();
+    const list = Store.listExpenses({ start: Utils.addDays(today, -89), end: today }).filter((e) => e.itemName === name);
+    return list.length ? mean(list.map((e) => e.amount)) : null;
+  }
+
   return {
-    analyze, explainChange, itemReport, savingsPlan,
+    analyze, explainChange, itemReport, savingsPlan, whatIf, itemAvgPrice,
     loadPrefs, keep, setGoal, resetPrefs,
     ESSENTIAL, quantile,
   };
