@@ -237,6 +237,8 @@ const Voice = (() => {
     let itemName = stripEdges(rest);
     if (LEADING.includes(itemName) || TRAILING.includes(itemName)) itemName = '';
     if (!itemName && cat && cat.keyword) itemName = cat.keyword;
+    // 剩下的是一整句話（例如「所以決定不吃早餐只去便利商店買了一個」）時，改用比對到的關鍵字
+    if (cat && cat.keyword && Utils.charLength(itemName) > 10) itemName = cat.keyword;
     itemName = Array.from(itemName).slice(0, 30).join('');
 
     const result = {
@@ -741,7 +743,7 @@ const Voice = (() => {
       date: $('voice-date').value,
       amount: $('voice-amount').value.trim(),
       categoryId: $('voice-category').value,
-      itemName: $('voice-item').value.trim(),
+      itemName: $('voice-item').value.trim() || (Categories.isValid($('voice-category').value) ? Categories.get($('voice-category').value).name : ''),
       note: '',
       mealType: $('voice-category').value === MealBudget.MEAL_CATEGORY ? $('voice-meal').value : '',
     };

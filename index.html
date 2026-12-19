@@ -106,13 +106,16 @@
               <p id="category-hint" class="hint"></p>
               <p class="field-error" data-error-for="categoryId"></p>
 
-              <label for="item-input" class="label">品項</label>
-              <div id="item-chips" class="chips"></div>
-              <input id="item-input" data-field="itemName" class="input" type="text" placeholder="先選類別，或直接輸入品項（例如：手搖飲）" autocomplete="off">
+              <label for="item-input" class="label">品項 <span class="muted small">（選填，沒填會記成類別名稱）</span></label>
+              <div id="item-chips" class="chips item-chips"></div>
+              <input id="item-input" data-field="itemName" class="input" type="text" placeholder="例如：手搖飲（可留空）" autocomplete="off">
               <p class="field-error" data-error-for="itemName"></p>
 
+
+              <details id="expense-more" class="more-fields">
+                <summary>更多選項（日期、餐別、備註、店家、發票）</summary>
               <div id="meal-row" hidden>
-                <div class="label" id="meal-label">餐別（選填，再點一次可取消）</div>
+                <div class="label" id="meal-label">餐別（選填；選早餐、午餐、晚餐、宵夜時會自動帶入）</div>
                 <div id="meal-chips" class="chips" role="radiogroup" aria-labelledby="meal-label">
                   <button type="button" class="chip" role="radio" aria-checked="false" data-meal="breakfast">早餐</button>
                   <button type="button" class="chip" role="radio" aria-checked="false" data-meal="lunch">午餐</button>
@@ -121,9 +124,6 @@
                 </div>
                 <p class="field-error" data-error-for="mealType"></p>
               </div>
-
-              <details id="expense-more" class="more-fields">
-                <summary>更多選項（日期、備註、店家、發票）</summary>
               <div class="form-row">
                 <div class="form-field">
                   <label for="date-input" class="label">日期</label>
@@ -267,7 +267,7 @@
             <div id="assistant-suggest" class="chips assistant-suggest" aria-label="建議問題" data-assistant-suggest></div>
             <form id="assistant-form" class="assistant-form" novalidate data-assistant-form>
               <label for="assistant-input" class="sr-only">輸入問題</label>
-              <input id="assistant-input" class="input" type="text" placeholder="問問看：這個月花最多的是什麼？" autocomplete="off" data-assistant-input>
+              <input id="assistant-input" class="input" type="text" placeholder="什麼都可以問，例如：外食怎麼省？" autocomplete="off" data-assistant-input>
               <button type="button" id="assistant-mic" class="btn" aria-label="用說的問" aria-pressed="false" hidden>🎙️</button>
               <button type="submit" class="btn btn-primary">送出</button>
             </form>
@@ -565,7 +565,7 @@
     <div class="chips assistant-suggest" aria-label="建議問題" data-assistant-suggest></div>
     <form class="assistant-form" novalidate data-assistant-form>
       <label for="assistant-pop-input" class="sr-only">輸入問題</label>
-      <input id="assistant-pop-input" class="input" type="text" placeholder="問我花費或省錢建議…" autocomplete="off" data-assistant-input>
+      <input id="assistant-pop-input" class="input" type="text" placeholder="什麼都可以問，例如：今天還能花多少？" autocomplete="off" data-assistant-input>
       <button type="submit" class="btn btn-primary">送出</button>
     </form>
   </section>
@@ -604,6 +604,7 @@
   <script src="js/expense.js"></script>          <!-- 快速記帳、編輯、刪除 -->
   <script src="js/voice.js"></script>            <!-- 語音記帳：辨識、規則解析、確認 / 整天描述自動記帳、播報 -->
   <script src="js/insights.js"></script>         <!-- 深入分析：月底預估、原因拆解、習慣、存錢計畫（純計算） -->
+  <script src="js/assistant-kb.js"></script>     <!-- AI 助理知識庫與語意比對（本機計算） -->
   <script src="js/assistant.js"></script>        <!-- AI 助理：規則式問答與省錢建議（不連外部 AI） -->
   <script src="js/reminder.js"></script>         <!-- 每日記帳提醒（站內橫幅 + 瀏覽器通知） -->
   <script src="js/achievements.js"></script>     <!-- 連續天數、徽章 -->

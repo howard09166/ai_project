@@ -7,8 +7,17 @@
  */
 const Expense = (() => {
   const $ = (id) => document.getElementById(id);
-  const MAX_FREQUENT = 6;
-  const MAX_CHIPS = 9;
+  const MAX_FREQUENT = 4;
+  const MAX_CHIPS = 6;
+  // 品項名稱看起來像一句話（語音辨識整句帶入）時，不放進快速選項
+  const SENTENCE_RE = /[，。,.!?！？、]|所以|然後|因為|決定|總共|包含|只去|花費|一個|了/;
+  /** 適合當快速選項的品項：2～8 個字、不是一句話 */
+  function isTidyItem(name) {
+    const len = Utils.charLength(String(name || '').trim());
+    return len >= 2 && len <= 8 && !SENTENCE_RE.test(name);
+  }
+  // 選了這些品項時自動帶入餐別
+  const MEAL_OF_ITEM = { 早餐: 'breakfast', 午餐: 'lunch', 晚餐: 'dinner', 宵夜: 'snack', 點心: 'snack' };
 
   let selectedCat = null;
   let editingId = null;
@@ -32,14 +41,18 @@ const Expense = (() => {
     $('item-chips').addEventListener('click', (e) => {
       const chip = e.target.closest('[data-item]');
       if (!chip) return;
-      $('item-input').value = chip.dataset.item;
+      // 再點一次已選的品項 = 取消（品項是選填）
+      const off = $('item-input').value.trim() === chip.dataset.item;
+      $('item-input').value = off ? '' : chip.dataset.item;
       itemAuto = false;
+      syncMealFromItem();
       highlightChip();
       UI.setFieldError($('expense-form'), 'itemName', '');
     });
     $('item-input').addEventListener('input', () => {
       itemAuto = false;
       itemOwner = selectedCat;
+      syncMealFromItem();
       highlightChip();
       UI.setFieldError($('expense-form'), 'itemName', '');
     });
@@ -108,6 +121,7 @@ const Expense = (() => {
 
   function frequentItems(categoryId) {
     return Object.entries(Store.getItemFrequency(categoryId))
+      .filter(([name]) => isTidyItem(name))
       .sort((a, b) => b[1] - a[1])
       .map(([name, count]) => ({ name, count }));
   }
@@ -134,6 +148,7 @@ const Expense = (() => {
       itemAuto = true;
     }
     itemOwner = categoryId;
+    syncMealFromItem();
     renderItemChips();
   }
 
@@ -142,10 +157,8 @@ const Expense = (() => {
     const freq = frequentItems(selectedCat).slice(0, MAX_FREQUENT);
     const names = new Set(freq.map((f) => f.name));
     const suggestions = Categories.get(selectedCat).items.filter((n) => !names.has(n));
-    const chips = [
-      ...freq.map((f) => `<button type="button" class="chip frequent" data-item="${Utils.escapeHtml(f.name)}">★ ${Utils.escapeHtml(f.name)}<small>${f.count}</small></button>`),
-      ...suggestions.map((n) => `<button type="button" class="chip" data-item="${Utils.escapeHtml(n)}">${Utils.escapeHtml(n)}</button>`),
-    ].slice(0, MAX_CHIPS);
+    const chips = [...freq.map((f) => f.name), ...suggestions].slice(0, MAX_CHIPS)
+      .map((n) => `<button type="button" class="chip" data-item="${Utils.escapeHtml(n)}">${Utils.escapeHtml(n)}</button>`);
     $('item-chips').innerHTML = chips.join('');
     highlightChip();
   }
@@ -158,6 +171,13 @@ const Expense = (() => {
       b.classList.toggle('active', on);
     });
     UI.setFieldError($('expense-form'), 'mealType', '');
+  }
+
+  /** 品項是早餐 / 午餐 / 晚餐 / 宵夜時自動帶入餐別（只在食品與飲料） */
+  function syncMealFromItem() {
+    if (selectedCat !== MealBudget.MEAL_CATEGORY) return;
+    const meal = MEAL_OF_ITEM[$('item-input').value.trim()];
+    if (meal) setMeal(meal);
   }
 
   function highlightChip() {
@@ -220,9 +240,12 @@ const Expense = (() => {
     if (submitting) return;
     const form = $('expense-form');
     const data = readForm();
+    // 品項是選填：沒填就用類別名稱
+    const itemBlank = !data.itemName;
+    if (itemBlank && Categories.isValid(data.categoryId)) data.itemName = Categories.get(data.categoryId).name;
     const { valid, errors } = Validation.expense(data);
     if (!valid) {
-      if (['date', 'note', 'storeName', 'invoiceNumber'].some((k) => errors[k])) openMore();
+      if (['date', 'note', 'storeName', 'invoiceNumber', 'mealType'].some((k) => errors[k])) openMore();
       UI.showFieldErrors(form, errors);
       UI.toast(Object.values(errors)[0], 'warn');
       const first = form.querySelector('[aria-invalid="true"]');
@@ -271,7 +294,7 @@ const Expense = (() => {
       Store.updateExpense(editingId, record);
     } else {
       Store.addExpense(record);
-      Store.incrementItem(record.categoryId, record.itemName);
+      if (!itemBlank) Store.incrementItem(record.categoryId, record.itemName);
     }
     showBanner(record, wasEditing);
 
@@ -374,7 +397,8 @@ const Expense = (() => {
     itemAuto = false;
     selectCategory(e.categoryId, { autoItem: false });
     setMeal(e.mealType || '');
-    if (e.date !== Utils.today() || e.note || e.storeName || e.invoiceNumber) openMore();
+    const mealShown = e.mealType && MEAL_OF_ITEM[e.itemName] !== e.mealType;
+    if (e.date !== Utils.today() || e.note || e.storeName || e.invoiceNumber || mealShown) openMore();
     $('expense-mode').hidden = false;
     $('expense-submit').textContent = '儲存修改';
     $('expense-banner').hidden = true;

@@ -1113,6 +1113,13 @@ body:not([data-page="home"]) .assistant-pop { display: none !important; }
 .typing i:nth-child(3) { animation-delay: .3s; }
 @keyframes typing { 0%, 80%, 100% { opacity: .3; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-3px); } }
 .chat-bot .chat-bubble:has(.ai-report) { max-width: 94%; }
+/* 回答下方的建議追問 */
+.ai-follow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--border, #ddd); }
+.ai-follow > span { flex: 0 0 100%; }
+.ai-follow .chip { min-height: 44px; margin: 0; font-size: .9rem; background: var(--card, #fff); }
+.chat-bubble h4:first-child, .ai-report > h4:first-child { margin-top: 0; }
+/* 記帳頁的品項快速選項：一行內排完 */
+.item-chips .chip { min-height: 44px; }
 
 /* 記帳頁下方的最近紀錄 */
 .recent-card { margin-top: 16px; }

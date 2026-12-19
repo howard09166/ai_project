@@ -2,7 +2,7 @@
  * assistant.js
  * 職責：AI 助理頁 —— 用對話的方式詢問花費、取得省錢建議。
  *
- * ⚠️ 不呼叫任何 AI 模型或付費 API：助理在瀏覽器裡用規則（關鍵字判斷意圖 + 計算記帳資料）回答，
+ * ⚠️ 不呼叫任何 AI 模型或付費 API：助理在瀏覽器裡用規則 + 語意比對（assistant-kb.js）理解問題，再計算記帳資料回答，
  *    資料不會傳到外部服務。能回答的問題類型：
  *    花了多少（可指定期間、類別、品項）、哪一類花最多、還能花多少、與上一期比較、
  *    平均、次數、每餐預算、願望清單、省錢建議。聽不懂時會列出可以怎麼問。
@@ -10,6 +10,9 @@
  *    這裡負責判斷問題與排版；每份分析都附「我怎麼算的」，說明用了哪些資料與算法。
  *    使用者可以說「我不想少喝手搖飲」讓助理記住偏好，之後的建議不會再列入。
  *    假設情境：「如果我買了 2000 元的東西，下週要怎麼調整？」「如果每週多花 300 呢？」
+ *    該不該買：「我該不該買 3000 的耳機？」用假設情境的計算給出判斷。
+ *    理財常識與 App 使用說明（外食怎麼省、分期好嗎、怎麼分帳…）由 assistant-kb.js 的知識庫回答。
+ *    對話記憶：「那上個月呢？」「詳細一點」會接著上一題回答；每個回答下方附建議追問。
  * 語氣保持中性：只陳述數字與可行的做法，不責備。
  *
  * 畫面有兩個入口、共用同一段對話：導覽列的「AI 助理」頁，以及首頁右下角的小頭像（迷你對話框）。
@@ -151,11 +154,52 @@ const Assistant = (() => {
     return WHATIF_SPENT_RE.test(t) && nums.amount > 0;
   }
 
-  function detectIntent(t, hasFilter) {
-    if (isWhatIf(t)) return 'whatif';
-    for (const [name, re] of INTENTS) if (re.test(t)) return name;
-    return hasFilter ? 'total' : 'unknown';
+  /* ---------- 語意路由：規則 + 範例問法（和知識庫一起比對） ---------- */
+  // 每個資料類問題的「範例問法」；比對時：相似度 + 關鍵字規則命中的加分
+  const EXAMPLES = {
+    greet: ['你好', '哈囉', '嗨', '早安', '安安'],
+    prefsReset: ['重設偏好', '忘記我的偏好'], prefsShow: ['你記得什麼', '我的偏好有哪些'],
+    keep: ['我不想少喝手搖飲', '不要叫我少吃宵夜'], plan: ['我想每月多存 2000', '幫我省 1000 元'],
+    help: ['你會做什麼', '可以問你什麼', '怎麼用這個助理', '有哪些功能'],
+    why: ['為什麼這個月花比較多', '為什麼花這麼多', '花費變多的原因', '怎麼會花這麼多'],
+    forecast: ['月底會花多少', '會不會超支', '撐得到月底嗎', '預估這個月總共會花多少'],
+    analyze: ['幫我分析我的花費', '看看我的消費狀況', '花費健檢', '幫我檢查一下這個月'],
+    advice: ['給我省錢建議', '我要怎麼省錢', '怎麼少花一點', '有什麼省錢的方法', '幫我省一點錢'],
+    meal: ['每餐還能花多少', '一餐可以花多少', '餐費還剩多少'],
+    remaining: ['還能花多少', '預算還剩多少', '交通預算還剩多少', '錢還夠嗎'],
+    compare: ['跟上個月比呢', '比上週多還是少', '和上個月相比'],
+    wish: ['願望清單有什麼', '冷靜期結束了嗎', '我省下多少錢'],
+    top: ['哪一類花最多', '花最多的是什麼', '支出排行', '前三名是什麼'],
+    average: ['平均一天花多少', '午餐平均多少錢'],
+    count: ['這個月喝了幾次手搖飲', '記了幾筆', '吃了幾次早餐'],
+    total: ['這個月花了多少', '上週花了多少', '今天花了多少錢', '總共花多少'],
+  };
+  const BUY_RE = /(該不該|要不要|可不可以|能不能|值不值得|適不適合|可以)\s*買|買.{0,14}(好嗎|可以嗎|划算嗎|值得嗎|適合嗎)/;
+  const ROUTES = [
+    ...INTENTS.map(([id, re], i) => ({ id, re, ex: EXAMPLES[id] || [], bonus: 0.3 + (INTENTS.length - i) * 0.004 })),
+    ...AssistantKB.ENTRIES.map((e) => ({ id: e.id, re: e.kw, ex: e.ex, bonus: 0.3, kb: e })),
+  ];
+  const PERIOD_WORD = /(最近|近|過去)\s*[\d零〇一二兩三四五六七八九十]+\s*(天|日)|昨天|昨日|今天|今日|上週|上周|上禮拜|上星期|這週|本週|這周|本周|這禮拜|這星期|上個?月|今年|這一年|這個月|本月/;
+  const ACCEPT = 0.3;
+  // 問的是「自己的數字」（花多少、幾次、分析…）時，優先用記帳資料回答，而不是一般常識
+  const DATA_Q = /(花了|花多少|多少錢|幾次|幾筆|平均|還剩|剩多少|排行|最多|分析|報告)/;
+  const HOW_Q = /(怎麼|如何|建議|為什麼|該不該|要不要|好嗎)/;
+  let routeIndex = null;
+  /** 依相似度排序所有可能的主題（分數 = 範例問法相似度 + 關鍵字加分；問自己的數字時一般常識減分） */
+  function rankRoutes(t, hasFilter = false) {
+    const askData = DATA_Q.test(t) || (hasFilter && PERIOD_WORD.test(t)); // 「上個月的飲料」也是問數字
+    if (!routeIndex) routeIndex = AssistantKB.createIndex(ROUTES);
+    const sim = new Map(routeIndex.rank(t).map((x) => [x.route, x.score]));
+    const kbPenalty = askData && !HOW_Q.test(t) ? (hasFilter ? 0.4 : 0.2) : 0;
+    return ROUTES.map((route) => ({ route, score: (sim.get(route) || 0) + (route.re && route.re.test(t) ? route.bonus : 0) - (route.kb ? kbPenalty : 0) }))
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score);
   }
+
+  const MORE_RE = /^(再)?(詳細|仔細|具體)(一點|說明)?|^(多|再多)說一點|^還有(呢|嗎|其他的?嗎?)|^然後呢|^舉個?例子?|^更多/;
+  const FOLLOW_RE = /^(那|那麼|那如果|換成|改成|如果是|那換)/;
+  const REUSABLE = ['total', 'top', 'average', 'count', 'compare', 'remaining'];
+  let last = null; // 上一題：{ id, kb, period, f } —— 讓「那上個月呢？」「詳細一點」可以接著回答
 
   /* =========================================================
      二、計算
@@ -601,42 +645,79 @@ const Assistant = (() => {
   }
 
   function helpHtml() {
-    return p('你可以這樣問我：') + ul([
-      '這個月花了多少？／上週花了多少？',
-      '飲料這個月花多少？（可以指定類別或品項）',
-      '哪一類花最多？',
-      '還能花多少？／交通預算還剩多少？',
-      '跟上個月比呢？',
-      '午餐平均多少錢？',
-      '每餐還能花多少？',
-      '給我省錢建議／幫我分析我的花費',
-      '為什麼這個月花比較多？',
-      '月底會花多少？會不會超支？',
-      '手搖飲分析（單一品項的習慣）',
-      '我想每月多存 2000',
-      '如果我買了 2000 元的東西，下週要怎麼調整？',
-      '如果每週多喝 3 杯手搖飲（每週多花 200）會怎樣？',
-      '我不想少喝手搖飲（記住偏好）',
-    ].map(esc)) + p('<span class="muted small">我在你的瀏覽器裡用規則分析記帳資料，不會把資料傳到外部 AI 服務，所以只能回答跟記帳有關的問題。</span>');
+    const group = (title, list) => `<h4>${title}</h4>` + ul(list.map(esc));
+    return `<div class="ai-report">${p('什麼都可以問，下面是一些例子：')}`
+      + group('📊 我的花費', ['這個月花了多少？／飲料上週花多少？', '哪一類花最多？跟上個月比呢？', '今天還能花多少？每餐還能花多少？', '月底會花多少？為什麼這個月花比較多？'])
+      + group('🧠 分析與建議', ['幫我分析我的花費／給我省錢建議', '我的消費習慣是什麼？', '手搖飲分析', '我想每月多存 2000'])
+      + group('🔮 假設與決定', ['如果我買了 2000 元的東西，下週要怎麼調整？', '如果每週多喝 3 杯手搖飲會怎樣？', '我該不該買 3000 的耳機？'])
+      + group('💡 理財常識', ['外食怎麼省？飲料怎麼少喝？', '怎麼存錢？緊急預備金要存多少？', '分期付款好嗎？信用卡要注意什麼？', '怎麼增加收入？詐騙怎麼分辨？'])
+      + group('📱 App 使用', ['怎麼記帳？怎麼用語音記帳？', '怎麼跟室友分帳？怎麼備份資料？'])
+      + p('<span class="muted small">也可以接著問「那上個月呢？」「詳細一點」。我在你的瀏覽器裡計算，不會把資料傳到外部 AI 服務。</span>')
+      + '</div>';
   }
 
-  function answer(question) {
-    const t = String(question || '').trim();
-    if (!t) return helpHtml();
-    // 「跟上個月比」的「上個月」是比較對象，不是要查的期間：改查本期（本月 / 本週 / 今天）
-    const compareTarget = t.match(/(跟|和|比|與|相較於?|對比)\s*(上個?月|上週|上周|上禮拜|上星期|昨天)/);
-    let periodText = t;
-    if (compareTarget) {
-      const map = { 昨天: '今天', 上週: '本週', 上周: '本週', 上禮拜: '本週', 上星期: '本週' };
-      periodText = t.replace(compareTarget[0], ` ${map[compareTarget[2]] || '本月'} `);
+  /** 「該不該買」：用假設情境的計算給出判斷依據 */
+  function answerShouldBuy(t, f) {
+    const { amount } = parseNumbers(t);
+    const checklist = ul([
+      '這個月會用到幾次？用一次平均多少錢？',
+      '有沒有已經有的東西可以替代？',
+      '如果下週才買，還會這麼想要嗎？（可以先放進願望清單冷靜 24 小時）',
+      '買了之後，其他想做的事（聚餐、出遊）會不會受影響？',
+    ]);
+    if (!(amount > 0)) return p('可以先問自己這幾個問題：') + checklist + p('告訴我大概多少錢（例如「我該不該買 3000 的耳機」），我可以幫你算對這個月的影響。');
+    const r = Insights.whatIf({ amount, categoryId: f.categoryId, item: f.item });
+    const lines = [];
+    let verdict;
+    if (r.need === null) {
+      verdict = `還沒有設定預算，我沒辦法判斷 ${money(amount)} 對這個月的影響。`;
+    } else if (r.need <= 0) {
+      verdict = `✅ 以這個月來說買得起：算進這筆後月底預估 ${money(r.newProjected)}，還在${r.refLabel} ${money(r.reference)} 之內（剩約 ${money(-r.need)}）。`;
+    } else if (r.plan && r.plan.feasible) {
+      verdict = `🤔 有點緊：買了之後月底預估會超出約 ${money(r.need)}，接下來${r.plan.weeks > 1 ? ` ${r.plan.weeks} 週每週` : '一週'}要少花約 ${money(r.plan.weekCut)} 才補得回來。`;
+    } else {
+      verdict = `⏳ 建議先存再買：買了之後月底預估會超出約 ${money(r.need)}，這個月很難補回來${r.plan && r.plan.weeksNeeded ? `；每週存一點，大約 ${r.plan.weeksNeeded} 週可以存到` : ''}。`;
     }
-    const period = detectPeriod(periodText);
-    const item = detectItem(t);
-    const categoryId = item ? '' : Voice.matchCategory(t);
-    const f = { item, categoryId };
-    switch (detectIntent(t, Boolean(item || categoryId))) {
-      case 'greet': return p('你好！我可以幫你查花費、看預算，也可以給省錢建議。') + helpHtml();
+    lines.push(verdict);
+    if (r.savingsGoal > 0 && r.savingsAfter !== null) {
+      lines.push(r.savingsAfter >= r.savingsGoal
+        ? `儲蓄目標 ${money(r.savingsGoal)} 還是能達成。`
+        : `這個月的儲蓄會變成約 ${money(Math.max(0, r.savingsAfter))}，比目標 ${money(r.savingsGoal)} 少。`);
+    }
+    if (r.work) lines.push(`${money(amount)} 大約是打工 ${r.work}。`);
+    return report(p(`<strong>關於這筆 ${money(amount)}：</strong>`) + ul(lines) + section('🧠 買之前可以想想', checklist)
+      + whyBox(['用你目前的月底預估加上這筆金額，和可花費比較。', '「補不回來」是指就算把彈性支出減到六成，到月底也不夠。']));
+  }
+
+  // 每一類回答之後建議的追問
+  const FOLLOW = {
+    total: ['跟上個月比呢？', '哪一類花最多？', '今天還能花多少？'],
+    top: ['為什麼這個月花比較多？', '給我省錢建議'],
+    remaining: ['今天還能花多少？', '月底會花多少？'],
+    compare: ['為什麼這個月花比較多？', '給我省錢建議'],
+    average: ['給我省錢建議'], count: ['給我省錢建議'],
+    meal: ['吃飯怎麼省？', '今天還能花多少？'],
+    wish: ['願望清單怎麼用？'],
+    analyze: ['月底會花多少？', '我的消費習慣是什麼？', '我想每月多存 2000'],
+    advice: ['我的消費習慣是什麼？', '我想每月多存 2000'],
+    forecast: ['為什麼這個月花比較多？', '今天還能花多少？'],
+    why: ['給我省錢建議', '月底會花多少？'],
+    whatif: ['今天還能花多少？', '我想每月多存 2000'],
+    buy: ['願望清單怎麼用？', '一直衝動購物怎麼辦？'],
+    plan: ['月底會花多少？'], greet: [], help: [],
+  };
+  function followHtml(list, asked) {
+    const items = [...new Set(list)].filter((q) => q && q.replace(/[？?]/g, '') !== asked.replace(/[？?]/g, '')).slice(0, 3);
+    if (!items.length) return '';
+    return `<div class="ai-follow"><span class="muted small">你也可以問：</span>${items.map((q) => `<button type="button" class="chip" data-ask="${esc(q)}">${esc(q)}</button>`).join('')}</div>`;
+  }
+
+  /** 資料類問題的回答 */
+  function answerData(id, t, period, f, item) {
+    switch (id) {
+      case 'greet': return p(`你好！${greetLine()}`) + p('想問花費、預算、省錢、存錢，或是「該不該買」都可以。');
       case 'whatif': return answerWhatIf(t, f);
+      case 'buy': return answerShouldBuy(t, f);
       case 'prefsReset': Insights.resetPrefs(); return p('好，已經清除所有偏好與存錢目標。');
       case 'prefsShow': return answerPrefs();
       case 'keep': return answerKeep(f);
@@ -653,9 +734,86 @@ const Assistant = (() => {
       case 'top': return answerTop(period, f);
       case 'average': return answerAverage(period, f);
       case 'count': return answerCount(period, f);
-      case 'total': return answerTotal(period, f);
-      default: return p('這個問題我還不太會回答。') + helpHtml();
+      default: return answerTotal(period, f);
     }
+  }
+
+  /**
+   * 回答一個問題（回傳 HTML）。流程：
+   * 1. 接續上一題（「詳細一點」「那上個月呢？」）
+   * 2. 明確的句型：該不該買、假設情境、偏好、存錢計畫
+   * 3. 語意比對：資料類問題與知識庫主題一起排名，取最接近的；太接近時另外建議第二名
+   * 4. 都不像時：列出最接近的幾個問題讓使用者選
+   */
+  function answer(question) {
+    const t = String(question || '').trim();
+    if (!t) return helpHtml();
+    // 「跟上個月比」的「上個月」是比較對象，不是要查的期間：改查本期（本月 / 本週 / 今天）
+    const compareTarget = t.match(/(跟|和|比|與|相較於?|對比)\s*(上個?月|上週|上周|上禮拜|上星期|昨天)/);
+    let periodText = t;
+    if (compareTarget) {
+      const map = { 昨天: '今天', 上週: '本週', 上周: '本週', 上禮拜: '本週', 上星期: '本週' };
+      periodText = t.replace(compareTarget[0], ` ${map[compareTarget[2]] || '本月'} `);
+    }
+    const hasPeriod = PERIOD_WORD.test(t);
+    let period = detectPeriod(periodText);
+    const item = detectItem(t);
+    const categoryId = item ? '' : Voice.matchCategory(t);
+    let f = { item, categoryId };
+    const D = AssistantKB.snapshot();
+    const done = (id, html, follow = [], kb = null) => {
+      last = { id, kb, period, f };
+      return html + followHtml(follow, t);
+    };
+
+    // 1) 接續上一題
+    if (last && MORE_RE.test(t)) {
+      if (last.kb) return done(last.id, AssistantKB.render(last.kb, D, { more: true }), last.kb.follow, last.kb);
+      return done('analyze', answerAnalyze(), FOLLOW.analyze);
+    }
+    const asksHow = /(怎麼|如何|建議|為什麼|省|該不該|要不要)/.test(t);
+    if (last && REUSABLE.includes(last.id) && FOLLOW_RE.test(t) && !asksHow && (hasPeriod || item || categoryId)) {
+      if (!hasPeriod) period = last.period;
+      if (!item && !categoryId && !/全部|總共|整體/.test(t)) f = last.f;
+      return done(last.id, answerData(last.id, t, period, f, f.item), FOLLOW[last.id]);
+    }
+
+    // 2) 明確的句型（「要不要買股票」這類有專門主題的，交給知識庫）
+    const ranked = rankRoutes(t, Boolean(item || categoryId));
+    const best = ranked[0];
+    const strongKb = best && best.route.kb && best.score >= 1;
+    if (BUY_RE.test(t) && (parseAmount(t) > 0 || !strongKb)) return done('buy', answerShouldBuy(t, f), FOLLOW.buy);
+    if (isWhatIf(t)) return done('whatif', answerWhatIf(t, f), FOLLOW.whatif);
+    const fixed = INTENTS.slice(1, 5).find(([, re]) => re.test(t)); // prefsReset / prefsShow / keep / plan
+    if (fixed) return done(fixed[0], answerData(fixed[0], t, period, f, item), FOLLOW[fixed[0]] || []);
+
+    // 「上個月的飲料」「今天的交通」：有期間 + 類別 / 品項、沒有其他問法 → 直接查花了多少
+    const intentHit = ROUTES.some((r) => !r.kb && r.re && r.re.test(t));
+    if ((item || categoryId) && hasPeriod && !intentHit && !HOW_Q.test(t)) return done('total', answerTotal(period, f), FOLLOW.total);
+
+    // 3) 語意比對
+    if (best && best.score >= ACCEPT) {
+      const second = ranked.find((x) => x.route !== best.route && x.score >= ACCEPT && best.score - x.score < 0.06);
+      const extra = second ? [second.route.ex[0]] : [];
+      if (best.route.kb) {
+        const kb = best.route.kb;
+        return done(kb.id, AssistantKB.render(kb, D), [...extra, ...kb.follow], kb);
+      }
+      const id = best.route.id;
+      if (id === 'why' && !hasPeriod && last && last.period) period = last.period;
+      return done(id, answerData(id, t, period, f, item), [...extra, ...(FOLLOW[id] || [])]);
+    }
+    if (item || categoryId) return done('total', answerTotal(period, f), FOLLOW.total);
+
+    // 4) 不確定
+    last = null;
+    const near = ranked.slice(0, 3).map((x) => x.route.ex[0]);
+    if (AssistantKB.OFF_TOPIC.test(t)) {
+      return p('這題超出我的專長了 😅 我是記帳小幫手，最會回答花費、預算、省錢、存錢和這個 App 怎麼用。')
+        + followHtml(['幫我分析我的花費', '今天還能花多少？', '怎麼存錢？'], t);
+    }
+    return p('我不太確定你想問的是什麼，你是想問下面這些嗎？也可以換個說法，或說「你會做什麼」看看我能回答哪些問題。')
+      + followHtml(near.length ? near : ['幫我分析我的花費', '今天還能花多少？', '你會做什麼？'], t);
   }
 
   /* =========================================================
@@ -679,8 +837,8 @@ const Assistant = (() => {
     const month = Utils.currentMonth();
     const top = byItem(Store.listExpenses({ start: `${month}-01`, end: Utils.today() })
       .filter((e) => !e.mealType && !Insights.ESSENTIAL.includes(e.categoryId)))[0];
-    const list = ['幫我分析我的花費', '如果我買了 2000 元的東西，下週要怎麼調整？', '月底會花多少？', '為什麼這個月花比較多？', '我想每月多存 2000', '這個月花了多少？'];
-    if (top) list.splice(3, 0, `${top.name}分析`);
+    const list = ['幫我分析我的花費', '今天還能花多少？', '如果我買了 2000 元的東西，下週要怎麼調整？', '我該不該買 3000 的耳機？', '月底會花多少？', '外食怎麼省？', '我的消費習慣是什麼？', '你會做什麼？'];
+    if (top) list.splice(5, 0, `${top.name}分析`);
     return list;
   }
 
@@ -750,7 +908,7 @@ const Assistant = (() => {
       ask(form.querySelector('[data-assistant-input]').value);
     });
     document.addEventListener('click', (e) => {
-      const chip = e.target.closest('[data-assistant-suggest] [data-ask]');
+      const chip = e.target.closest('[data-assistant-suggest] [data-ask], .ai-follow [data-ask]');
       if (chip) ask(chip.dataset.ask);
     });
     $('assistant-fab').addEventListener('click', () => setPop($('assistant-pop').hidden));
@@ -759,11 +917,22 @@ const Assistant = (() => {
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('assistant-pop').hidden) setPop(false); });
     window.addEventListener('hashchange', () => setPop(false));
     $('assistant-mic').addEventListener('click', listen);
-    $('assistant-clear').addEventListener('click', () => { messages.length = 0; greet(); });
+    $('assistant-clear').addEventListener('click', () => { messages.length = 0; last = null; greet(); });
+  }
+
+  /** 依今天的資料產生一句開場 */
+  function greetLine() {
+    const D = AssistantKB.snapshot();
+    if (!D.hasData) return '先記幾筆帳，我就能幫你分析花費、預估月底。';
+    const today = D.todaySpent > 0 ? `今天到目前花了 ${money(D.todaySpent)}` : '今天還沒有記帳';
+    if (!D.hasBudget) return `${today}。`;
+    if (D.remaining <= 0) return `${today}，這個月的可花費已經用完了。`;
+    return `${today}，這個月還剩 ${money(D.remaining)}，平均每天約 ${money(D.remaining / D.daysLeft)}。`;
   }
 
   function greet() {
-    push('bot', p('嗨！我是記帳助理。我會拿你自己過去的習慣當基準，幫你分析花費、預估月底、找出原因，並給做得到的建議。試試「幫我分析我的花費」。'));
+    push('bot', p(`嗨！我是記帳小幫手 🤖 ${greetLine()}`)
+      + p('花費、預算、省錢、存錢、該不該買、App 怎麼用，都可以直接問我。'));
   }
 
   function render(reason) {
@@ -776,5 +945,7 @@ const Assistant = (() => {
     }
   }
 
-  return { init, render, answer, detectPeriod };
+  /** 除錯用：列出最接近的三個主題與分數 */
+  const rank = (t) => rankRoutes(String(t || ''), Boolean(detectItem(t) || Voice.matchCategory(t))).slice(0, 3).map((x) => `${x.route.id}:${x.score.toFixed(2)}`).join(' ');
+  return { init, render, answer, detectPeriod, rank };
 })();
